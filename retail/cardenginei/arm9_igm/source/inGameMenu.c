@@ -667,7 +667,7 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 		#ifdef B4DS
 		const unsigned char *labels[8];
 		const unsigned char *values[8];
-		unsigned char percents[8][5];
+		int levels[8];
 		if (!bitmapMenu)
 		#endif
 			clearScreen(false);
@@ -705,17 +705,10 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 			int digits = optionPercent == 100 ? 3 : (optionPercent >= 10 ? 2 : 1);
 			#ifdef B4DS
 			if (bitmapMenu) {
+				// Brightness is one of the backlight's four levels, or off, so it is drawn as a bar
 				labels[i] = igmText.optionsLabels[optionsItems[i]];
-				if (!isString) {
-					unsigned char *percent = percents[i];
-					for (int d = digits - 1, v = optionPercent; d >= 0; d--, v /= 10) {
-						percent[d] = '0' + v % 10;
-					}
-					percent[digits] = '%';
-					percent[digits + 1] = 0;
-					optionValue = percent;
-				}
 				values[i] = optionValue;
+				levels[i] = (u8)(sharedAddr[6] >> 8);
 			} else
 			#endif
 			if(igmText.rtl) {
@@ -738,8 +731,8 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 		}
 		#ifdef B4DS
 		if (bitmapMenu) {
-			gfxDrawOptions(igmText.menu[MENU_OPTIONS], labels, values, optionsItemCount, cursorPosition,
-					igmText.optionsDescriptions[cursorPosition]);
+			gfxDrawOptions(igmText.menu[MENU_OPTIONS], labels, values, levels, MAX_BRIGHTNESS, optionsItemCount,
+					cursorPosition, igmText.optionsDescriptions[cursorPosition]);
 			present();
 		} else
 		#endif

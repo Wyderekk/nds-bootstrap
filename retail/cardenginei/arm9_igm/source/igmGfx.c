@@ -254,8 +254,20 @@ void gfxDrawMenu(const unsigned char *title, const unsigned char *subtitle, cons
 	}
 }
 
+#define SEGMENT_W 10
+#define SEGMENT_GAP 3
+
+// levelCount segments, the first level of them lit
+static void segments(int right, int y, int level, int levelCount, bool selected) {
+	int x = right - levelCount * (SEGMENT_W + SEGMENT_GAP) + SEGMENT_GAP;
+	for (int i = 0; i < levelCount; i++, x += SEGMENT_W + SEGMENT_GAP) {
+		const int col = i < level ? (selected ? C_RED : C_GRAY) : (selected ? C_DIM : C_BORDER);
+		roundRect(x, y, x + SEGMENT_W, y + 6, 3, col);
+	}
+}
+
 void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labels, const unsigned char *const *values,
-		int count, int cursor, const unsigned char *description) {
+		const int *levels, int levelCount, int count, int cursor, const unsigned char *description) {
 	card(title, NULL);
 	for (int i = 0; i < count; i++) {
 		const int y = 36 + i * ROW_H;
@@ -265,8 +277,15 @@ void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labe
 		const int next = RIGHT - igmGlyphs[GLYPH_NEXT].advance;
 		glyph(next, y + 12, GLYPH_NEXT, selected ? C_RED : C_DIM);
 		const int valueRight = next - 4;
-		textRight(valueRight, y + 12, values[i], -1, selected ? C_WHITE : C_GRAY);
-		glyph(valueRight - textWidth(values[i], -1) - 4 - igmGlyphs[GLYPH_PREVIOUS].advance, y + 12, GLYPH_PREVIOUS,
+		int valueWidth;
+		if (values[i]) {
+			textRight(valueRight, y + 12, values[i], -1, selected ? C_WHITE : C_GRAY);
+			valueWidth = textWidth(values[i], -1);
+		} else {
+			segments(valueRight, y + 5, levels[i], levelCount, selected);
+			valueWidth = levelCount * (SEGMENT_W + SEGMENT_GAP) - SEGMENT_GAP;
+		}
+		glyph(valueRight - valueWidth - 4 - igmGlyphs[GLYPH_PREVIOUS].advance, y + 12, GLYPH_PREVIOUS,
 				selected ? C_RED : C_DIM);
 	}
 	wrap(LEFT, 36 + count * ROW_H + 18, RIGHT - LEFT, description, C_GRAY, false, 14);

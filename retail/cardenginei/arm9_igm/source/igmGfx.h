@@ -43,8 +43,9 @@ typedef struct {
 
 void gfxDrawMenu(const unsigned char *title, const unsigned char *subtitle, const unsigned char *time,
 		const GfxMenuRow *rows, int count, int cursor);
+// A value that is NULL is drawn as levelCount segments with levels[i] of them lit.
 void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labels, const unsigned char *const *values,
-		int count, int cursor, const unsigned char *description);
+		const int *levels, int levelCount, int count, int cursor, const unsigned char *description);
 void gfxDrawQuestion(const unsigned char *message, const unsigned char *yes, const unsigned char *no);
 void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *countLabel, int count, int max);
 
