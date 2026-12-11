@@ -16,11 +16,11 @@ enum { C_SURR, C_CARD, C_BORDER, C_BAR, C_WHITE, C_TEXT, C_GRAY, C_RED, C_DIM, C
 
 static const u8 colours[C_COUNT][3] = {
 	{7, 8, 10}, {18, 18, 22}, {48, 48, 54}, {58, 56, 66}, {244, 244, 248}, {208, 208, 214},
-	{150, 150, 158}, {255, 99, 99}, {100, 100, 108}, {226, 40, 68}, {84, 26, 40},
+	{150, 150, 158}, {255, 99, 99}, {100, 100, 108}, {226, 40, 68}, {62, 25, 33},
 };
 
-// The stripes and the frosted panels use the first two pairs only up to
-// TINT_LEVELS, so their pixels still count as the background colour.
+// The stripes' grain counts as red from its midpoint up; the frosted panels'
+// tint always counts as the panel colour, so text on it blends with that.
 static const u8 blends[][2] = {
 	{C_SURR, C_STRIPE}, {C_CARD, C_TINT},
 	{C_SURR, C_BORDER}, {C_CARD, C_BORDER}, {C_CARD, C_BAR}, {C_CARD, C_WHITE}, {C_CARD, C_TEXT},
@@ -29,7 +29,6 @@ static const u8 blends[][2] = {
 };
 #define BLEND_STRIPE 0
 #define BLEND_TINT 1
-#define TINT_LEVELS 8
 #define BLEND_COUNT (int)(sizeof(blends) / sizeof(blends[0]))
 
 #define GLYPH_NEXT 95
@@ -149,12 +148,15 @@ static void roundRect(int x0, int y0, int x1, int y1, int r, int col) {
 // 0 to 255: how strongly the diagonal red stripes show at (x, y), softer when blurred.
 // They fade out above the bottom row of cells, which shares one plain tile.
 static int stripes(int x, int y, bool blurred) {
-	const int period = 470, core = 60, soft = blurred ? 150 : 70;
-	int u = (x * 5 - y * 7 + 2000) % period - period / 2;
+	const int period = 560, core = blurred ? 30 : 55, soft = blurred ? 120 : 90;
+	int u = (x * 5 - y * 7 + 2240) % period - period / 2;
 	if (u < 0) {
 		u = -u;
 	}
 	int strength = u <= core ? 255 : (u >= core + soft ? 0 : (core + soft - u) * 255 / soft);
+	if (blurred) {
+		strength = strength * strength * (765 - 2 * strength) / 65025;	// smoothstep
+	}
 	if (y > 120) {
 		strength = strength * (184 - y) / 64;
 	}
@@ -183,6 +185,8 @@ static void background(void) {
 	}
 }
 
+static const u8 bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
 // A panel of dark frosted glass with a light edge, the stripes blurred behind it
 static void frost(int x0, int y0, int x1, int y1, int r) {
 	roundRect(x0, y0, x1, y1, r, C_BORDER);
@@ -190,7 +194,9 @@ static void frost(int x0, int y0, int x1, int y1, int r) {
 		for (int x = x0 + 1; x < x1 - 1; x++) {
 			const int level = coverage(x, y, x0 + 1, y0 + 1, x1 - 1, y1 - 1, r - 1);
 			if (level >= 15) {
-				const int tint = stripes(x, y, true) * TINT_LEVELS / 256;
+				// 16 steps, dithered 4x4 between neighbours like the theme's pictures
+				const int steps = stripes(x, y, true) * 15;
+				const int tint = (steps >> 8) + (((steps >> 4) & 15) > bayer[y & 3][x & 3]);
 				gfxFb[y * GFX_W + x] = tint ? 16 + BLEND_TINT * 16 + tint : C_CARD;
 			} else {
 				plot(x, y, C_CARD, level);
