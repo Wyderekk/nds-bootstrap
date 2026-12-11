@@ -12,6 +12,8 @@ What it changes, from the upstream tag `v2.17.0`:
 - The DSi build is unchanged.
 - `retail/cardenginei/arm9_igm/graphics/make_graphics.py` writes the menu's font and icons; the font is
   [Inter](https://github.com/rsms/inter), under the SIL Open Font License 1.1 (`Inter-OFL.txt` beside it).
+- The Please wait and error screens (`retail/nitrofiles/bootloader_images.lz77`) are drawn in the same style by
+  `retail/cardenginei/arm9_igm/graphics/make_bootloader_images.c`, which says how to run it.
 - GitHub Actions builds `nds-bootstrap-release.nds` and publishes it on the `dist` branch.
 
 <p align="center">

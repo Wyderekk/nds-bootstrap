@@ -537,5 +537,27 @@ void gfxDrawJump(const unsigned char *title, u32 address, int digit) {
 		textCenter(x + cell / 2, 109, c, 1, i == digit ? C_RED : C_WHITE);
 	}
 }
-#endif
 
+#ifdef IGM_HOST
+// nds-bootstrap's own Please wait and error screens, drawn on a PC by graphics/make_bootloader_images.c
+void gfxDrawSplash(const unsigned char *message, bool error, const unsigned char *credit) {
+	background();
+	frost(14, 50, 242, 142, 14);
+	if (error) {
+		roundRect(119, 62, 137, 80, 9, C_RED);
+		textCenter(128, 76, (const unsigned char *)"!", -1, C_WHITE);
+	} else {
+		// One still frame of a spinner: eight dots fading behind the brightest
+		static const s8 dots[8][2] = {{0, -7}, {5, -5}, {7, 0}, {5, 5}, {0, 7}, {-5, 5}, {-7, 0}, {-5, -5}};
+		static const u8 shades[8] = {C_WHITE, C_TEXT, C_GRAY, C_GRAY, C_DIM, C_DIM, C_BORDER, C_BORDER};
+		for (int i = 0; i < 8; i++) {
+			const int x = 128 + dots[i][0], y = 71 + dots[i][1];
+			roundRect(x - 2, y - 2, x + 2, y + 2, 2, shades[(8 - i) & 7]);
+		}
+	}
+	textCenter(128, 96, (const unsigned char *)"nds-bootstrap", -1, C_WHITE);
+	textCenter(128, 113, message, -1, error ? C_RED : C_GRAY);
+	textCenter(128, 132, credit, -1, C_DIM);
+}
+#endif
+#endif
