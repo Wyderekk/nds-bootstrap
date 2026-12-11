@@ -1,0 +1,104 @@
+make: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail'
+make[1]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/arm7'
+make[2]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/arm7/build'
+fifocheck.c
+hex.c
+main.c
+my_sdmmc.c
+my_system.c
+linking nds-bootstrap.elf
+make[2]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/arm7/build'
+make[1]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/arm7'
+make[1]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7'
+make[2]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/build'
+arm-none-eabi-cpp -P -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/../../common/include -I/opt/devkitpro/libnds/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/build /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/build/../cardengine.ld.in cardengine.ld
+cardengine.c
+clock.c
+inGameMenu.c
+spi.c
+hex.c
+nds_header.c
+tonccpy.c
+biosCalls.s
+card_engine_header.s
+util.s
+linking cardengine_arm7.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/build/cardengine_arm7.elf has a LOAD segment with RWX permissions
+linking cardengine_arm7.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/../../nitrofiles/cardengine_arm7.elf has a LOAD segment with RWX permissions
+built ... cardengine_arm7.bin
+rm /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/../../nitrofiles/cardengine_arm7.elf
+make[2]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7/build'
+make[1]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7'
+make[1]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp'
+make[2]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/build'
+arm-none-eabi-cpp -P -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/../arm7/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/../../common/include -I/opt/devkitpro/libnds/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/build /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/build/../cardengine.ld.in cardengine.ld
+cardengine.c
+clock.c
+inGameMenu.c
+spi.c
+hex.c
+nds_header.c
+tonccpy.c
+biosCalls.s
+card_engine_header.s
+util.s
+linking cardengine_arm7_ace3dsp.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/build/cardengine_arm7_ace3dsp.elf has a LOAD segment with RWX permissions
+linking cardengine_arm7_ace3dsp.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/../../nitrofiles/cardengine_arm7_ace3dsp.elf has a LOAD segment with RWX permissions
+built ... cardengine_arm7_ace3dsp.bin
+rm /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/../../nitrofiles/cardengine_arm7_ace3dsp.elf
+make[2]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp/build'
+make[1]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_ace3dsp'
+make[1]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music'
+make[2]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/build'
+arm-none-eabi-cpp -P -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/../arm7/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/../../common/include -I/opt/devkitpro/libnds/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/build /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/build/../cardengine.ld.in cardengine.ld
+cardengine.c
+clock.c
+inGameMenu.c
+spi.c
+hex.c
+nds_header.c
+tonccpy.c
+biosCalls.s
+card_engine_header.s
+util.s
+linking cardengine_arm7_music.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/build/cardengine_arm7_music.elf has a LOAD segment with RWX permissions
+linking cardengine_arm7_music.elf
+/opt/devkitpro/devkitARM/bin/../lib/gcc/arm-none-eabi/14.2.0/../../../../arm-none-eabi/bin/ld: warning: /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/../../nitrofiles/cardengine_arm7_music.elf has a LOAD segment with RWX permissions
+built ... cardengine_arm7_music.bin
+rm /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/../../nitrofiles/cardengine_arm7_music.elf
+make[2]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music/build'
+make[1]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm7_music'
+make[1]: Entering directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm'
+arm-none-eabi-cpp -P -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../common/include -I/opt/devkitpro/libnds/include -I/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/build /__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/build/../cardengine.ld.in cardengine.ld
+exception.c
+igmGfx.c
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c: In function 'gfxDrawOptions':
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:258:21: error: 'NULL' undeclared (first use in this function)
+  258 |         card(title, NULL);
+      |                     ^~~~
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:9:1: note: 'NULL' is defined in header '<stddef.h>'; this is probably fixable by adding '#include <stddef.h>'
+    8 | #include "tonccpy.h"
+  +++ |+#include <stddef.h>
+    9 | #define fillFrame() toncset(gfxFb, C_SURR, GFX_W * GFX_H)
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:258:21: note: each undeclared identifier is reported only once for each function it appears in
+  258 |         card(title, NULL);
+      |                     ^~~~
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c: In function 'gfxDrawQuestion':
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:280:41: error: 'NULL' undeclared (first use in this function)
+  280 |         card((const unsigned char *)"", NULL);
+      |                                         ^~~~
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:280:41: note: 'NULL' is defined in header '<stddef.h>'; this is probably fixable by adding '#include <stddef.h>'
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c: In function 'gfxDrawBanks':
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:295:21: error: 'NULL' undeclared (first use in this function)
+  295 |         card(title, NULL);
+      |                     ^~~~
+/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm/../../cardenginei/arm9_igm/source/igmGfx.c:295:21: note: 'NULL' is defined in header '<stddef.h>'; this is probably fixable by adding '#include <stddef.h>'
+make[2]: *** [/opt/devkitpro/devkitARM/base_rules:39: igmGfx.o] Error 1
+make[1]: *** [Makefile:110: build] Error 2
+make[1]: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail/cardengine/arm9_igm'
+make: *** [Makefile:137: cardengine_arm9_igm] Error 2
+make: Leaving directory '/__w/nds-bootstrap/nds-bootstrap/retail'
