@@ -27,6 +27,8 @@ typedef struct {
 
 extern const IgmGlyph igmGlyphs[97];
 extern const u8 igmGlyphBits[];
+extern const IgmGlyph igmSmallGlyphs[95];
+extern const u8 igmSmallGlyphBits[];
 extern const u8 igmIcons[8][72];
 
 // The frame being drawn, GFX_W * GFX_H palette indices.
@@ -51,6 +53,13 @@ void gfxDrawMenu(const unsigned char *title, const unsigned char *subtitle, cons
 void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labels, const unsigned char *const *values,
 		const int *levels, int levelCount, int count, int cursor, const unsigned char *description);
 void gfxDrawQuestion(const unsigned char *message, const unsigned char *yes, const unsigned char *no);
-void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *countLabel, int count, int max);
+// Banks not set in the usable mask are drawn faded.
+void gfxDrawBanks(const unsigned char *title, int bank, int usable, const unsigned char *countLabel, int count, int max);
+
+#define GFX_RAM_ROWS 13
+// rows lines of eight bytes from address; mode 1 marks the byte at cursor, mode 2 edits it.
+void gfxDrawRamViewer(const unsigned char *title, bool arm7, u32 address, const u8 *bytes, int rows, int cursor, int mode);
+// The eight hex digits of address, with digit (from the left) selected.
+void gfxDrawJump(const unsigned char *title, u32 address, int digit);
 
 #endif // IGM_GFX_H

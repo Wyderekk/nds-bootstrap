@@ -7,6 +7,7 @@
 #include <nds/system.h>
 #include <nds/arm9/background.h>
 #include <nds/arm9/video.h>
+#include <nds/dma.h>
 
 #include "igm_text.h"
 #include "locations.h"
@@ -431,17 +432,46 @@ bool boolQuestion(const unsigned char *str) {
 #define VRAM_x(bank) ((u16*)(0x6800000 + (0x0020000 * (bank))))
 #define VRAM_x_CR(bank) (((vu8*)0x04000240)[bank])
 
+// VRAM C or D given to the ARM7 can hold code it is running, often the
+// wireless library's, so taking it hangs the ARM7, which reads the keys.
+static bool bankHeldByArm7(int bank) {
+	const u8 cr = VRAM_x_CR(bank);
+	return bank >= 2 && (cr & VRAM_ENABLE) && (cr & 7) == 2;
+}
+
+// Disabled or mapped to the LCD, so nothing on screen draws from it
+static bool bankUnused(int bank) {
+	const u8 cr = VRAM_x_CR(bank);
+	return !(cr & VRAM_ENABLE) || (cr & 7) == 0;
+}
+
+static int nextUsableBank(int bank, int step) {
+	for (int b = bank + step; b >= 0 && b <= 3; b += step) {
+		if (!bankHeldByArm7(b)) {
+			return b;
+		}
+	}
+	return bank;
+}
+
 static void screenshot(void) {
-	// Try to find the safest bank to capture to
-	u8 vramBank = 2;
-	if((VRAM_D_CR & 1) == 0) {
-		vramBank = 3;
-	} else if((VRAM_C_CR & 1) == 0) {
-		vramBank = 2;
-	} else if((VRAM_B_CR & 7) == 0) {
-		vramBank = 1;
-	} else if((VRAM_A_CR & 7) == 0) {
-		vramBank = 0;
+	// Try to find the safest bank to capture to: an unused one, else one the ARM7 does not hold
+	int vramBank = -1;
+	for (int b = 3; b >= 0 && vramBank < 0; b--) {
+		if (bankUnused(b)) {
+			vramBank = b;
+		}
+	}
+	for (int b = 3; b >= 0 && vramBank < 0; b--) {
+		if (!bankHeldByArm7(b)) {
+			vramBank = b;
+		}
+	}
+	u8 usableBanks = 0;
+	for (int b = 0; b <= 3; b++) {
+		if (!bankHeldByArm7(b)) {
+			usableBanks |= BIT(b);
+		}
 	}
 
 	// Use capture mode B if no banks are mapped for main engine
@@ -451,20 +481,13 @@ static void screenshot(void) {
 			captureMode = DCAP_MODE_A;
 	}
 
-	u8 vramCr = VRAM_x_CR(vramBank);
-
-	// Select bank
-	u8 cursorPosition = vramBank;
+	// Select bank. It is only taken from the game for the capture itself:
+	// mapping each bank to the LCD as the cursor passes it pulled graphics
+	// from under the game's screen, or the ARM7's code from under it.
 	while(1) {
-		// Configure VRAM
-		VRAM_x_CR(vramBank) = vramCr; // LCD
-		vramCr = VRAM_x_CR(cursorPosition);
-		VRAM_x_CR(cursorPosition) = VRAM_ENABLE; // LCD
-		vramBank = cursorPosition;
-
 		#ifdef B4DS
 		if (bitmapMenu) {
-			gfxDrawBanks(igmText.selectBank, vramBank, igmText.count, igmText.currentScreenshot, 50);
+			gfxDrawBanks(igmText.selectBank, vramBank, usableBanks, igmText.count, igmText.currentScreenshot, 50);
 			present();
 		} else
 		#endif
@@ -493,15 +516,12 @@ static void screenshot(void) {
 		waitKeys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
 
 		if (KEYS & (KEY_UP | KEY_LEFT)) {
-			if(vramBank > 0)
-				cursorPosition--;
+			vramBank = nextUsableBank(vramBank, -1);
 		} else if (KEYS & (KEY_DOWN | KEY_RIGHT)) {
-			if(vramBank < 3)
-				cursorPosition++;
+			vramBank = nextUsableBank(vramBank, 1);
 		} else if(KEYS & KEY_A && igmText.currentScreenshot < 50) {
 			break;
 		} else if(KEYS & KEY_B) {
-			VRAM_x_CR(vramBank) = vramCr;
 			return;
 		}
 	}
@@ -516,11 +536,19 @@ static void screenshot(void) {
 	}
 	#endif
 
+	const u8 vramCr = VRAM_x_CR(vramBank);
+	VRAM_x_CR(vramBank) = VRAM_ENABLE; // LCD
+
 	// Backup VRAM bank
 	tonccpy(vramBak, VRAM_x(vramBank), 0x18000);
 
+	// A capture ends with the frame after it starts; give up after a few, so it cannot hang the menu
 	REG_DISPCAPCNT = DCAP_BANK(vramBank) | DCAP_SIZE(DCAP_SIZE_256x192) | DCAP_MODE(captureMode) | DCAP_ENABLE;
-	while(REG_DISPCAPCNT & DCAP_ENABLE);
+	for (int frame = 0; frame < 4 && (REG_DISPCAPCNT & DCAP_ENABLE); frame++) {
+		while (REG_VCOUNT != 191) mySwiDelay(100);
+		while (REG_VCOUNT == 191) mySwiDelay(100);
+	}
+	REG_DISPCAPCNT &= ~DCAP_ENABLE;
 
 	tonccpy(bmpBuffer, bmpHeader, sizeof(bmpHeader));
 
@@ -858,16 +886,31 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 	}
 }
 
+// The text map lies inside the picture's tiles, so the bitmap menu never clears it
+#ifdef B4DS
+#define clearTextScreen() do { if (!bitmapMenu) clearScreen(false); } while (0)
+#else
+#define clearTextScreen() clearScreen(false)
+#endif
+
 static void jumpToAddress(void) {
-	clearScreen(false);
+	clearTextScreen();
 
 	u8 cursorPosition = 0;
 	while(1) {
-		toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 9 + 5, '-', 20);
-		printCenter(15, 10, igmText.jumpAddress, FONT_WHITE, false);
-		printHex(11, 12, (u32)address, 4, FONT_LIGHT_BLUE, false);
-		BG_MAP_RAM_SUB(15)[0x20 * 12 + 11 + 6 - cursorPosition] = (BG_MAP_RAM_SUB(15)[0x20 * 12 + 11 + 6 - cursorPosition] & ~(0xF << 12)) | 4 << 12;
-		toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 13 + 5, '-', 20);
+		#ifdef B4DS
+		if (bitmapMenu) {
+			gfxDrawJump(igmText.jumpAddress, (u32)address, 6 - cursorPosition);
+			present();
+		} else
+		#endif
+		{
+			toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 9 + 5, '-', 20);
+			printCenter(15, 10, igmText.jumpAddress, FONT_WHITE, false);
+			printHex(11, 12, (u32)address, 4, FONT_LIGHT_BLUE, false);
+			BG_MAP_RAM_SUB(15)[0x20 * 12 + 11 + 6 - cursorPosition] = (BG_MAP_RAM_SUB(15)[0x20 * 12 + 11 + 6 - cursorPosition] & ~(0xF << 12)) | 4 << 12;
+			toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 13 + 5, '-', 20);
+		}
 
 		waitKeys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
 
@@ -888,8 +931,13 @@ static void jumpToAddress(void) {
 }
 
 static void ramViewer(void) {
-	clearScreen(false);
+	clearTextScreen();
 	(*changeMpu)();
+	#ifdef B4DS
+	const int rows = bitmapMenu ? GFX_RAM_ROWS : 23;
+	#else
+	const int rows = 23;
+	#endif
 
 	u8 *arm7RamBuffer = ((u8*)sharedAddr) - 0x74C;
 	tonccpy(arm7RamBak, arm7RamBuffer, 0xC0);
@@ -897,11 +945,6 @@ static void ramViewer(void) {
 	u8 cursorPosition = 0, mode = 0;
 	while(1) {
 		u8 *ramPtr = arm7Ram ? arm7RamBuffer : (u8*)address;
-
-		unsigned char armText[5] = {'A', 'R', 'M', arm7Ram ? '7' : '9', 0};
-		printCenter(14, 0, igmText.ramViewer, FONT_WHITE, false);
-		print(27, 0, armText, FONT_LIGHT_BLUE, false);
-		printHex(0, 0, (u32)address >> 0x10, 2, FONT_LIGHT_BLUE, false);
 
 		if (arm7Ram && !ramLoaded) {
 			sharedAddr[0] = (vu32)arm7RamBuffer;
@@ -914,26 +957,39 @@ static void ramViewer(void) {
 		}
 		ramLoaded = true;
 
-		for(int i = 0; i < 23; i++) {
-			printHex(0, i + 1, (u32)(address + (i * 2)) & 0xFFFF, 2, FONT_LIGHT_BLUE, false);
-			for(int j = 0; j < 4; j++)
-				printHex(5 + (j * 2), i + 1, ramPtr[(i * 8) + j], 1, 1 + j % 2, false);
-			for(int j = 0; j < 4; j++)
-				printHex(14 + (j * 2), i + 1, ramPtr[4 + (i * 8) + j], 1, 1 + j % 2, false);
-			for(int j = 0; j < 8; j++)
-				printChar(23 + j, i + 1, ramPtr[i * 8 + j], FONT_WHITE, false);
-		}
+		#ifdef B4DS
+		if (bitmapMenu) {
+			gfxDrawRamViewer(igmText.ramViewer, arm7Ram, (u32)address, ramPtr, rows, cursorPosition, mode);
+			present();
+		} else
+		#endif
+		{
+			unsigned char armText[5] = {'A', 'R', 'M', arm7Ram ? '7' : '9', 0};
+			printCenter(14, 0, igmText.ramViewer, FONT_WHITE, false);
+			print(27, 0, armText, FONT_LIGHT_BLUE, false);
+			printHex(0, 0, (u32)address >> 0x10, 2, FONT_LIGHT_BLUE, false);
 
-		// Change color of selected byte
-		if(mode > 0) {
-			// Hex
-			u16 loc = 0x20 * (1 + (cursorPosition / 8)) + 5 + ((cursorPosition % 8) * 2) + (cursorPosition % 8 >= 4);
-			BG_MAP_RAM_SUB(15)[loc] = (BG_MAP_RAM_SUB(15)[loc] & ~(0xF << 12)) | (3 + mode) << 12;
-			BG_MAP_RAM_SUB(15)[loc + 1] = (BG_MAP_RAM_SUB(15)[loc + 1] & ~(0xF << 12)) | (3 + mode) << 12;
+			for(int i = 0; i < rows; i++) {
+				printHex(0, i + 1, (u32)(address + (i * 2)) & 0xFFFF, 2, FONT_LIGHT_BLUE, false);
+				for(int j = 0; j < 4; j++)
+					printHex(5 + (j * 2), i + 1, ramPtr[(i * 8) + j], 1, 1 + j % 2, false);
+				for(int j = 0; j < 4; j++)
+					printHex(14 + (j * 2), i + 1, ramPtr[4 + (i * 8) + j], 1, 1 + j % 2, false);
+				for(int j = 0; j < 8; j++)
+					printChar(23 + j, i + 1, ramPtr[i * 8 + j], FONT_WHITE, false);
+			}
 
-			// Text
-			loc = 0x20 * (1 + (cursorPosition / 8)) + 23 + (cursorPosition % 8);
-			BG_MAP_RAM_SUB(15)[loc] = (BG_MAP_RAM_SUB(15)[loc] & ~(0xF << 12)) | (3 + mode) << 12;
+			// Change color of selected byte
+			if(mode > 0) {
+				// Hex
+				u16 loc = 0x20 * (1 + (cursorPosition / 8)) + 5 + ((cursorPosition % 8) * 2) + (cursorPosition % 8 >= 4);
+				BG_MAP_RAM_SUB(15)[loc] = (BG_MAP_RAM_SUB(15)[loc] & ~(0xF << 12)) | (3 + mode) << 12;
+				BG_MAP_RAM_SUB(15)[loc + 1] = (BG_MAP_RAM_SUB(15)[loc + 1] & ~(0xF << 12)) | (3 + mode) << 12;
+
+				// Text
+				loc = 0x20 * (1 + (cursorPosition / 8)) + 23 + (cursorPosition % 8);
+				BG_MAP_RAM_SUB(15)[loc] = (BG_MAP_RAM_SUB(15)[loc] & ~(0xF << 12)) | (3 + mode) << 12;
+			}
 		}
 
 		waitKeys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B | KEY_Y | KEY_SELECT);
@@ -961,10 +1017,10 @@ static void ramViewer(void) {
 					address += 2;
 					ramLoaded = false;
 				} else if (KEYS & KEY_LEFT) {
-					address -= 2 * 23;
+					address -= 2 * rows;
 					ramLoaded = false;
 				} else if (KEYS & KEY_RIGHT) {
-					address += 2 * 23;
+					address += 2 * rows;
 					ramLoaded = false;
 				} else if (KEYS & KEY_A) {
 					mode = 1;
@@ -972,7 +1028,7 @@ static void ramViewer(void) {
 					return;
 				} else if(KEYS & KEY_Y) {
 					jumpToAddress();
-					clearScreen(false);
+					clearTextScreen();
 					ramLoaded = false;
 				}else if (KEYS & KEY_SELECT) {
 					arm7Ram = !arm7Ram;
@@ -986,7 +1042,7 @@ static void ramViewer(void) {
 				else
 					address -= 2;
 			} else if (KEYS & KEY_DOWN) {
-				if(cursorPosition < 8 * 22)
+				if(cursorPosition < 8 * (rows - 1))
 					cursorPosition += 8;
 				else
 					address += 2;
@@ -994,7 +1050,7 @@ static void ramViewer(void) {
 				if(cursorPosition > 0)
 					cursorPosition--;
 			} else if (KEYS & KEY_RIGHT) {
-				if(cursorPosition < 8 * 23 - 1)
+				if(cursorPosition < 8 * rows - 1)
 					cursorPosition++;
 			} else if (KEYS & KEY_A) {
 				mode = 2;
@@ -1002,7 +1058,7 @@ static void ramViewer(void) {
 				mode = 0;
 			} else if(KEYS & KEY_Y) {
 				jumpToAddress();
-				clearScreen(false);
+				clearTextScreen();
 			}
 		} else if(mode == 2) {
 			if (KEYS & KEY_UP) {
@@ -1059,6 +1115,22 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	u16 powercnt = REG_POWERCNT;
 
 	u16 masterBright = *(vu16*)0x0400106C;
+
+	#ifdef B4DS
+	// A repeating DMA started by each line or frame of the display walks on
+	// through RAM while the game, which restarts it each frame, is stopped
+	// here, and draws what it finds there; stop those until the menu closes.
+	u32 displayDmas[4];
+	for (int i = 0; i < 4; i++) {
+		displayDmas[i] = DMA_CR(i);
+		const u32 timing = (displayDmas[i] >> 27) & 7;
+		if ((displayDmas[i] & DMA_ENABLE) && (displayDmas[i] & DMA_REPEAT) && timing >= 1 && timing <= 4) {
+			DMA_CR(i) = displayDmas[i] & ~DMA_ENABLE;
+		} else {
+			displayDmas[i] = 0;
+		}
+	}
+	#endif
 
 	REG_DISPCNT_SUB = MODE_0_2D | DISPLAY_BG3_ACTIVE;
 	REG_BG0CNT_SUB = 0;
@@ -1221,11 +1293,7 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 					optionsMenu(mainScreen, consoleModel);
 					break;
 				case MENU_RAM_VIEWER:
-					#ifdef B4DS
-					inTextLayout(ramViewer);
-					#else
 					ramViewer();
-					#endif
 					break;
 				case MENU_QUIT:
 					if (boolQuestion(igmText.quitGameMessage)) {
@@ -1266,6 +1334,14 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	#endif
 
 	*(vu16*)0x0400106C = masterBright;
+
+	#ifdef B4DS
+	for (int i = 0; i < 4; i++) {
+		if (displayDmas[i]) {
+			DMA_CR(i) = displayDmas[i];
+		}
+	}
+	#endif
 
 	REG_DISPCNT_SUB = dispcnt;
 	REG_BG0CNT_SUB = bg0cnt;

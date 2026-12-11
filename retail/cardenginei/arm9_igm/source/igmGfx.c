@@ -107,8 +107,8 @@ static void plot(int x, int y, int col, int level) {
 		*p = col;
 		return;
 	}
-	// A blend with the panel colour would ring a strongly tinted pixel in dark, so dither there
-	if (*p >= 16 + BLEND_TINT * 16 + 2 && *p < 16 + BLEND_TINT * 16 + 16) {
+	// A dark fill's edge blended with the panel colour would ring a strongly tinted pixel in dark, so dither there
+	if ((col == C_BAR || col == C_BORDER) && *p >= 16 + BLEND_TINT * 16 + 2 && *p < 16 + BLEND_TINT * 16 + 16) {
 		if (level > bayer[y & 3][x & 3]) {
 			*p = col;
 		}
@@ -234,15 +234,30 @@ static int textWidth(const unsigned char *s, int len) {
 	return width;
 }
 
-static void glyph(int x, int baseline, int index, int col) {
-	const IgmGlyph *g = &igmGlyphs[index];
-	const u8 *bits = igmGlyphBits + g->offset;
+// Draws a glyph of 4 bit coverage, or of 2 bits when small.
+static void drawGlyph(const IgmGlyph *g, const u8 *bits, bool small, int x, int baseline, int col) {
 	int i = 0;
 	for (int y = 0; y < g->h; y++) {
 		for (int gx = 0; gx < g->w; gx++, i++) {
-			plot(x + g->left + gx, baseline - g->top + y, col, (bits[i >> 1] >> ((i & 1) * 4)) & 15);
+			const int level = small ? ((bits[i >> 2] >> ((i & 3) * 2)) & 3) * 5 : (bits[i >> 1] >> ((i & 1) * 4)) & 15;
+			plot(x + g->left + gx, baseline - g->top + y, col, level);
 		}
 	}
+}
+
+static void glyph(int x, int baseline, int index, int col) {
+	drawGlyph(&igmGlyphs[index], igmGlyphBits + igmGlyphs[index].offset, false, x, baseline, col);
+}
+
+// One character of the small font centred in a cell of the given width; '.' for what it lacks
+static void smallCell(int x, int baseline, int cell, unsigned char c, int col) {
+	int index = glyphIndex(c);
+	if (index < 0) {
+		index = '.' - 0x20;
+		col = C_DIM;
+	}
+	const IgmGlyph *g = &igmSmallGlyphs[index];
+	drawGlyph(g, igmSmallGlyphBits + g->offset, true, x + (cell - g->advance) / 2, baseline, col);
 }
 
 // Draws len characters of s (all of it when len is negative) and returns the x after them.
@@ -429,7 +444,7 @@ static unsigned char *decimal(unsigned char *out, int value, int digits) {
 	return out + digits;
 }
 
-void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *countLabel, int count, int max) {
+void gfxDrawBanks(const unsigned char *title, int bank, int usable, const unsigned char *countLabel, int count, int max) {
 	screen(title, NULL);
 	for (int i = 0; i < 4; i++) {
 		const int x = 33 + i * 50;
@@ -437,7 +452,7 @@ void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *cou
 			roundRect(x, 58, x + 40, 86, 8, C_BAR);
 		}
 		const unsigned char letter[2] = {'A' + i, 0};
-		textCenter(x + 20, 77, letter, -1, i == bank ? C_RED : C_GRAY);
+		textCenter(x + 20, 77, letter, -1, i == bank ? C_RED : (usable & (1 << i)) ? C_GRAY : C_BORDER);
 	}
 	unsigned char counter[8];
 	unsigned char *end = decimal(counter, count, 2);
@@ -446,4 +461,64 @@ void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *cou
 	text(40, 116, countLabel, -1, C_TEXT);
 	textRight(216, 116, counter, -1, count >= max ? C_RED : C_GRAY);
 }
+
+static const char hexDigits[] = "0123456789ABCDEF";
+
+#define RAM_TOP (PANEL_TOP + 3)
+#define RAM_ROW_H 11
+#define RAM_CELL 6
+#define RAM_BYTES_X 52
+#define RAM_TEXT_X 190
+
+static int ramByteX(int column) {
+	return RAM_BYTES_X + column * 16 + (column >= 4 ? 6 : 0);
+}
+
+void gfxDrawRamViewer(const unsigned char *title, bool arm7, u32 address, const u8 *bytes, int rows, int cursor, int mode) {
+	unsigned char where[14] = {'A', 'R', 'M', arm7 ? '7' : '9', ' '};
+	for (int i = 0; i < 8; i++) {
+		where[5 + i] = hexDigits[(address >> (28 - i * 4)) & 15];
+	}
+	where[13] = 0;
+	screen(title, where);
+	for (int row = 0; row < rows; row++) {
+		const int y = RAM_TOP + row * RAM_ROW_H;
+		const int baseline = y + 9;
+		const u32 rowAddress = address + row * 8;
+		for (int i = 0; i < 4; i++) {
+			smallCell(LEFT - 2 + i * RAM_CELL, baseline, RAM_CELL, hexDigits[(rowAddress >> (12 - i * 4)) & 15], C_DIM);
+		}
+		for (int column = 0; column < 8; column++) {
+			const int index = row * 8 + column;
+			const u8 value = bytes[index];
+			const bool selected = mode > 0 && index == cursor;
+			int col = column & 1 ? C_GRAY : C_TEXT;
+			if (selected) {
+				col = mode == 1 ? C_RED : C_WHITE;
+				roundRect(ramByteX(column) - 2, y, ramByteX(column) + 2 * RAM_CELL + 2, y + RAM_ROW_H, 4, C_BAR);
+				roundRect(RAM_TEXT_X + column * 6 - 1, y, RAM_TEXT_X + column * 6 + 7, y + RAM_ROW_H, 3, C_BAR);
+				if (mode == 2) {
+					roundRect(ramByteX(column), y + RAM_ROW_H - 2, ramByteX(column) + 2 * RAM_CELL, y + RAM_ROW_H - 1, 0, C_RED);
+				}
+			}
+			smallCell(ramByteX(column), baseline, RAM_CELL, hexDigits[value >> 4], col);
+			smallCell(ramByteX(column) + RAM_CELL, baseline, RAM_CELL, hexDigits[value & 15], col);
+			smallCell(RAM_TEXT_X + column * 6, baseline, 6, value, selected ? col : C_TEXT);
+		}
+	}
+}
+
+void gfxDrawJump(const unsigned char *title, u32 address, int digit) {
+	screen(title, NULL);
+	const int cell = 14, x0 = 128 - 4 * cell;
+	for (int i = 0; i < 8; i++) {
+		const int x = x0 + i * cell;
+		if (i == digit) {
+			roundRect(x - 1, 92, x + cell + 1, 116, 6, C_BAR);
+		}
+		const unsigned char c[2] = {hexDigits[(address >> (28 - i * 4)) & 15], 0};
+		textCenter(x + cell / 2, 109, c, 1, i == digit ? C_RED : C_WHITE);
+	}
+}
 #endif
+
