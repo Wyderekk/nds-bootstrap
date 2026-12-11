@@ -95,6 +95,8 @@ static int pure(int index) {
 	return blends[blend][blend > BLEND_TINT && (index & 15) >= 8 ? 1 : 0];
 }
 
+static const u8 bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
 // Covers the pixel by level sixteenths of col.
 static void plot(int x, int y, int col, int level) {
 	if (level <= 0 || (unsigned)x >= GFX_W || (unsigned)y >= GFX_H) {
@@ -103,6 +105,13 @@ static void plot(int x, int y, int col, int level) {
 	u8 *p = gfxFb + y * GFX_W + x;
 	if (level >= 15) {
 		*p = col;
+		return;
+	}
+	// A blend with the panel colour would ring a strongly tinted pixel in dark, so dither there
+	if (*p >= 16 + BLEND_TINT * 16 + 2 && *p < 16 + BLEND_TINT * 16 + 16) {
+		if (level > bayer[y & 3][x & 3]) {
+			*p = col;
+		}
 		return;
 	}
 	const int base = pure(*p);
@@ -190,8 +199,6 @@ static void background(void) {
 		}
 	}
 }
-
-static const u8 bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 
 // A panel of dark frosted glass with a light edge, the stripes blurred behind it
 static void frost(int x0, int y0, int x1, int y1, int r) {
