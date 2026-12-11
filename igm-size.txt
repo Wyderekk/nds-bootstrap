@@ -1,0 +1,26 @@
+retail/cardengine/arm9_igm/build/cardengine_arm9_igm.elf  :
+section               size       addr
+.init                 4100   37642240
+.text                18168   37646352
+.rodata               6192   37664520
+.ctors                   0   37670712
+.dtors                   0   37670712
+.eh_frame                0   37670712
+.gcc_except_table        0   37670712
+.vram                    0   37670712
+.data                    8   37670712
+.bss                 10464   37670720
+.comment                35          0
+.ARM.attributes         41          0
+.debug_aranges         176          0
+.debug_info          36563          0
+.debug_abbrev         3488          0
+.debug_line          16655          0
+.debug_frame          1380          0
+.debug_str            8493          0
+.debug_loclists      15037          0
+.debug_rnglists       1752          0
+.debug_line_str       1494          0
+Total               124046
+
+
