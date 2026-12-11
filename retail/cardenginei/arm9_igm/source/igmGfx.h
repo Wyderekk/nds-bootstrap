@@ -31,10 +31,14 @@ extern const u8 igmIcons[8][72];
 
 // The frame being drawn, GFX_W * GFX_H palette indices.
 extern u8 *gfxFb;
+// As much again, where the backdrop of the last screen is kept to draw the next frame on.
+extern u8 *gfxBase;
 // The menu's own 8x8 font, 1 bit per pixel, for characters past ASCII.
 extern const u8 *gfxFont1bpp;
 
 void gfxPalette(u16 *pal);
+// gfxBase no longer holds a backdrop drawn before.
+void gfxForgetBase(void);
 
 typedef struct {
 	const unsigned char *label;

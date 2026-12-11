@@ -4,33 +4,61 @@
 
 #ifdef IGM_HOST
 #include <string.h>
-#define fillFrame() memset(gfxFb, C_SURR, GFX_W * GFX_H)
+#define copyFrame(dst, src) memcpy(dst, src, GFX_W * GFX_H)
 #else
 #include "tonccpy.h"
-#define fillFrame() toncset(gfxFb, C_SURR, GFX_W * GFX_H)
+#define copyFrame(dst, src) tonccpy(dst, src, GFX_W * GFX_H)
 #endif
 
 // Every pixel is one of a few colours or a blend of two of them: palette
 // entries 16 and up hold, for each pair in blends, 16 steps from one to the other.
-enum { C_SURR, C_CARD, C_BORDER, C_BAR, C_WHITE, C_TEXT, C_GRAY, C_RED, C_DIM, C_COUNT };
+enum { C_SURR, C_CARD, C_BORDER, C_BAR, C_WHITE, C_TEXT, C_GRAY, C_RED, C_DIM, C_STRIPE, C_TINT, C_COUNT };
 
 static const u8 colours[C_COUNT][3] = {
-	{7, 8, 10}, {18, 18, 22}, {46, 46, 52}, {56, 56, 66}, {244, 244, 248},
-	{208, 208, 214}, {150, 150, 158}, {255, 99, 99}, {100, 100, 108},
+	{7, 8, 10}, {18, 18, 22}, {48, 48, 54}, {58, 56, 66}, {244, 244, 248}, {208, 208, 214},
+	{150, 150, 158}, {255, 99, 99}, {100, 100, 108}, {226, 40, 68}, {84, 26, 40},
 };
 
+// The stripes and the frosted panels use the first two pairs only up to
+// TINT_LEVELS, so their pixels still count as the background colour.
 static const u8 blends[][2] = {
+	{C_SURR, C_STRIPE}, {C_CARD, C_TINT},
 	{C_SURR, C_BORDER}, {C_CARD, C_BORDER}, {C_CARD, C_BAR}, {C_CARD, C_WHITE}, {C_CARD, C_TEXT},
 	{C_CARD, C_GRAY}, {C_CARD, C_RED}, {C_CARD, C_DIM}, {C_BAR, C_WHITE}, {C_BAR, C_GRAY},
 	{C_BAR, C_RED}, {C_BAR, C_DIM},
 };
+#define BLEND_STRIPE 0
+#define BLEND_TINT 1
+#define TINT_LEVELS 8
 #define BLEND_COUNT (int)(sizeof(blends) / sizeof(blends[0]))
 
 #define GLYPH_NEXT 95
 #define GLYPH_PREVIOUS 96
 
 u8 *gfxFb;
+u8 *gfxBase;
 const u8 *gfxFont1bpp;
+
+// Which backdrop gfxBase holds: the stripes and panels take a while to draw, the rows on them do not.
+enum { BASE_NONE, BASE_SCREEN, BASE_QUESTION };
+static int baseLayout = BASE_NONE;
+
+void gfxForgetBase(void) {
+	baseLayout = BASE_NONE;
+}
+
+static bool useBase(int layout) {
+	if (baseLayout == layout) {
+		copyFrame(gfxFb, gfxBase);
+		return true;
+	}
+	return false;
+}
+
+static void keepBase(int layout) {
+	copyFrame(gfxBase, gfxFb);
+	baseLayout = layout;
+}
 
 void gfxPalette(u16 *pal) {
 	for (int i = 0; i < 256; i++) {
@@ -55,7 +83,11 @@ static int pure(int index) {
 	if (index < 16) {
 		return index;
 	}
-	return blends[(index - 16) >> 4][(index & 15) < 8 ? 0 : 1];
+	const int blend = (index - 16) >> 4;
+	if (blend == BLEND_STRIPE && (index & 15) >= 8) {
+		return C_STRIPE;
+	}
+	return blends[blend][blend > BLEND_TINT && (index & 15) >= 8 ? 1 : 0];
 }
 
 // Covers the pixel by level sixteenths of col.
@@ -87,25 +119,82 @@ static void plot(int x, int y, int col, int level) {
 	}
 }
 
-// Fills [x0, x1) x [y0, y1) with corners of radius r, sampled 4x4 per pixel.
+// How much of pixel (x, y), in sixteenths, a rectangle [x0, x1) x [y0, y1)
+// with corners of radius r covers, sampled 4x4.
+static int coverage(int x, int y, int x0, int y0, int x1, int y1, int r) {
+	const int cx = x < x0 + r ? x0 + r : (x >= x1 - r ? x1 - r : -1);
+	const int cy = y < y0 + r ? y0 + r : (y >= y1 - r ? y1 - r : -1);
+	if (cx < 0 || cy < 0) {
+		return 15;
+	}
+	int n = 0;
+	for (int sy = 0; sy < 4; sy++) {
+		const int dy = (y - cy) * 8 + sy * 2 + 1;
+		for (int sx = 0; sx < 4; sx++) {
+			const int dx = (x - cx) * 8 + sx * 2 + 1;
+			n += dx * dx + dy * dy <= r * r * 64;
+		}
+	}
+	return (n * 15 + 8) / 16;
+}
+
 static void roundRect(int x0, int y0, int x1, int y1, int r, int col) {
 	for (int y = y0; y < y1; y++) {
-		const int cy = y < y0 + r ? y0 + r : (y >= y1 - r ? y1 - r : -1);
 		for (int x = x0; x < x1; x++) {
-			const int cx = x < x0 + r ? x0 + r : (x >= x1 - r ? x1 - r : -1);
-			int level = 15;
-			if (cx >= 0 && cy >= 0) {
-				int n = 0;
-				for (int sy = 0; sy < 4; sy++) {
-					const int dy = (y - cy) * 8 + sy * 2 + 1;
-					for (int sx = 0; sx < 4; sx++) {
-						const int dx = (x - cx) * 8 + sx * 2 + 1;
-						n += dx * dx + dy * dy <= r * r * 64;
-					}
-				}
-				level = (n * 15 + 8) / 16;
+			plot(x, y, col, coverage(x, y, x0, y0, x1, y1, r));
+		}
+	}
+}
+
+// 0 to 255: how strongly the diagonal red stripes show at (x, y), softer when blurred.
+// They fade out above the bottom row of cells, which shares one plain tile.
+static int stripes(int x, int y, bool blurred) {
+	const int period = 470, core = 60, soft = blurred ? 150 : 70;
+	int u = (x * 5 - y * 7 + 2000) % period - period / 2;
+	if (u < 0) {
+		u = -u;
+	}
+	int strength = u <= core ? 255 : (u >= core + soft ? 0 : (core + soft - u) * 255 / soft);
+	if (y > 120) {
+		strength = strength * (184 - y) / 64;
+	}
+	if (x < 64) {
+		strength = strength * (x + 64) / 128;
+	}
+	return strength < 0 ? 0 : strength;
+}
+
+static int grain(int x, int y) {
+	u32 h = (u32)x * 73856093u ^ (u32)y * 19349663u;
+	h ^= h >> 13;
+	h *= 0x5BD1E995u;
+	h ^= h >> 15;
+	return h & 255;
+}
+
+// Black with the stripes drawn in grain, as on the theme's top screen
+static void background(void) {
+	u8 *p = gfxFb;
+	for (int y = 0; y < GFX_H; y++) {
+		for (int x = 0; x < GFX_W; x++, p++) {
+			const int strength = stripes(x, y, false);
+			*p = strength > grain(x, y) ? 16 + BLEND_STRIPE * 16 + 6 + strength * 9 / 256 : C_SURR;
+		}
+	}
+}
+
+// A panel of dark frosted glass with a light edge, the stripes blurred behind it
+static void frost(int x0, int y0, int x1, int y1, int r) {
+	roundRect(x0, y0, x1, y1, r, C_BORDER);
+	for (int y = y0 + 1; y < y1 - 1; y++) {
+		for (int x = x0 + 1; x < x1 - 1; x++) {
+			const int level = coverage(x, y, x0 + 1, y0 + 1, x1 - 1, y1 - 1, r - 1);
+			if (level >= 15) {
+				const int tint = stripes(x, y, true) * TINT_LEVELS / 256;
+				gfxFb[y * GFX_W + x] = tint ? 16 + BLEND_TINT * 16 + tint : C_CARD;
+			} else {
+				plot(x, y, C_CARD, level);
 			}
-			plot(x, y, col, level);
 		}
 	}
 }
@@ -212,46 +301,52 @@ static int labelLength(const unsigned char *s, bool *more) {
 	return *more ? len - 3 : len;
 }
 
-#define CARD_X0 6
-#define CARD_Y0 6
-#define CARD_X1 250
-#define CARD_Y1 184
 #define LEFT 18
 #define RIGHT 238
 #define ROW_H 16
+#define MENU_ROW_H 15
+#define PANEL_TOP 34
+#define PANEL_BOTTOM 184
 
-static void card(const unsigned char *title, const unsigned char *right) {
-	fillFrame();
-	roundRect(CARD_X0, CARD_Y0, CARD_X1, CARD_Y1, 10, C_BORDER);
-	roundRect(CARD_X0 + 1, CARD_Y0 + 1, CARD_X1 - 1, CARD_Y1 - 1, 9, C_CARD);
+// The stripes, a frosted bar with the title (and on the right, right), and the frosted panel below it
+static void screen(const unsigned char *title, const unsigned char *right) {
+	if (!useBase(BASE_SCREEN)) {
+		background();
+		frost(6, 6, 250, 28, 11);
+		frost(6, PANEL_TOP, 250, PANEL_BOTTOM, 10);
+		keepBase(BASE_SCREEN);
+	}
 	bool more;
-	text(LEFT, 24, title, labelLength(title, &more), C_WHITE);
+	text(LEFT, 21, title, labelLength(title, &more), C_WHITE);
 	if (right) {
-		textRight(RIGHT, 24, right, -1, C_GRAY);
+		textRight(RIGHT, 21, right, -1, C_GRAY);
 	}
 }
 
-static void row(int y, bool selected) {
+static void row(int y, int height, bool selected) {
 	if (selected) {
-		roundRect(LEFT - 7, y, RIGHT + 7, y + ROW_H - 1, 5, C_BAR);
+		roundRect(LEFT - 7, y, RIGHT + 7, y + height - 1, 5, C_BAR);
 	}
 }
 
 void gfxDrawMenu(const unsigned char *title, const unsigned char *subtitle, const unsigned char *time,
 		const GfxMenuRow *rows, int count, int cursor) {
-	card(title, time);
-	text(LEFT, 38, subtitle, -1, C_GRAY);
+	screen(title, time);
 	for (int i = 0; i < count; i++) {
-		const int y = 48 + i * ROW_H;
+		const int y = PANEL_TOP + 3 + i * MENU_ROW_H;
 		const bool selected = i == cursor;
-		row(y, selected);
-		icon(LEFT + 1, y + 2, rows[i].icon, selected ? C_RED : C_GRAY);
+		row(y, MENU_ROW_H, selected);
+		icon(LEFT + 1, y + 1, rows[i].icon, selected ? C_RED : C_GRAY);
 		bool more;
-		text(LEFT + 20, y + 12, rows[i].label, labelLength(rows[i].label, &more), selected ? C_WHITE : C_TEXT);
+		text(LEFT + 20, y + 11, rows[i].label, labelLength(rows[i].label, &more), selected ? C_WHITE : C_TEXT);
 		if (more) {
-			glyph(RIGHT - igmGlyphs[GLYPH_NEXT].advance, y + 12, GLYPH_NEXT, selected ? C_GRAY : C_DIM);
+			glyph(RIGHT - igmGlyphs[GLYPH_NEXT].advance, y + 11, GLYPH_NEXT, selected ? C_GRAY : C_DIM);
 		}
 	}
+	for (int x = 7; x < 249; x++) {
+		plot(x, PANEL_BOTTOM - 17, C_BORDER, 15);
+	}
+	text(LEFT, PANEL_BOTTOM - 5, subtitle, -1, C_DIM);
 }
 
 #define SEGMENT_W 10
@@ -268,11 +363,11 @@ static void segments(int right, int y, int level, int levelCount, bool selected)
 
 void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labels, const unsigned char *const *values,
 		const int *levels, int levelCount, int count, int cursor, const unsigned char *description) {
-	card(title, NULL);
+	screen(title, NULL);
 	for (int i = 0; i < count; i++) {
-		const int y = 36 + i * ROW_H;
+		const int y = PANEL_TOP + 4 + i * ROW_H;
 		const bool selected = i == cursor;
-		row(y, selected);
+		row(y, ROW_H, selected);
 		text(LEFT + 2, y + 12, labels[i], -1, selected ? C_WHITE : C_TEXT);
 		const int next = RIGHT - igmGlyphs[GLYPH_NEXT].advance;
 		glyph(next, y + 12, GLYPH_NEXT, selected ? C_RED : C_DIM);
@@ -288,7 +383,7 @@ void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labe
 		glyph(valueRight - valueWidth - 4 - igmGlyphs[GLYPH_PREVIOUS].advance, y + 12, GLYPH_PREVIOUS,
 				selected ? C_RED : C_DIM);
 	}
-	wrap(LEFT, 36 + count * ROW_H + 18, RIGHT - LEFT, description, C_GRAY, false, 14);
+	wrap(LEFT, PANEL_TOP + 4 + count * ROW_H + 18, RIGHT - LEFT, description, C_GRAY, false, 14);
 }
 
 static void button(int x0, int x1, int y, const unsigned char *label, int col) {
@@ -297,8 +392,12 @@ static void button(int x0, int x1, int y, const unsigned char *label, int col) {
 }
 
 void gfxDrawQuestion(const unsigned char *message, const unsigned char *yes, const unsigned char *no) {
-	card((const unsigned char *)"", NULL);
-	wrap(LEFT, 72, RIGHT - LEFT, message, C_WHITE, true, 15);
+	if (!useBase(BASE_QUESTION)) {
+		background();
+		frost(14, 44, 242, 150, 12);
+		keepBase(BASE_QUESTION);
+	}
+	wrap(LEFT + 6, 72, RIGHT - LEFT - 12, message, C_WHITE, true, 15);
 	button(30, 124, 118, yes, C_WHITE);
 	button(132, 226, 118, no, C_GRAY);
 }
@@ -312,7 +411,7 @@ static unsigned char *decimal(unsigned char *out, int value, int digits) {
 }
 
 void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *countLabel, int count, int max) {
-	card(title, NULL);
+	screen(title, NULL);
 	for (int i = 0; i < 4; i++) {
 		const int x = 33 + i * 50;
 		if (i == bank) {

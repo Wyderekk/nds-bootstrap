@@ -47,12 +47,13 @@ static u16* vramBak = (u16*)INGAME_MENU_EXT_LOCATION_B4DS+(0x18200/sizeof(u16));
 static u16* bmpBuffer = (u16*)INGAME_MENU_EXT_LOCATION_B4DS;
 
 // The menu drawn as a picture borrows VRAM H and I, mapped one after the other
-// as 48 KiB of 8-bit tiles at 0x06200000, and the first 96 KiB of the menu's
+// as 48 KiB of 8-bit tiles at 0x06200000, and the first 144 KiB of the menu's
 // RAM area, which the card engine saves to the page file first: the frame
-// being drawn, then the game's H and I.
+// being drawn, the game's H and I, and the backdrop the frames are drawn on.
 #include "igmGfx.h"
 #define GFX_FRAME ((u8*)INGAME_MENU_EXT_LOCATION_B4DS)
 #define GFX_VRAM_BAK ((u8*)INGAME_MENU_EXT_LOCATION_B4DS + 0xC000)
+#define GFX_BASE ((u8*)INGAME_MENU_EXT_LOCATION_B4DS + 0x18000)
 #define GFX_VRAM ((u8*)0x06200000)
 #define GFX_VRAM_SIZE 0xC000
 #define GFX_MAP_BASE 23	// 0xB800, over the tiles of the bottom row of cells
@@ -290,6 +291,8 @@ static void gfxBegin(void) {
 	VRAM_I_CR = VRAM_ENABLE | VRAM_I_SUB_BG_0x06208000;
 	tonccpy(GFX_VRAM_BAK, GFX_VRAM, GFX_VRAM_SIZE);
 	gfxFb = GFX_FRAME;
+	gfxBase = GFX_BASE;
+	gfxForgetBase();
 	gfxFont1bpp = igmText.font;
 }
 

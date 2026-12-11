@@ -4,10 +4,11 @@ A modified copy of [nds-bootstrap](https://github.com/DS-Homebrew/nds-bootstrap)
 What it changes, from the upstream tag `v2.17.0`:
 
 - On a DS or DS Lite (B4DS mode) the in-game menu (by default L + Down + Select) draws itself as a picture in the style
-  of the Raycast Dark theme for TWiLight Menu++: a rounded card, the Inter typeface, icons, and a highlighted row.
+  of the Raycast Dark theme for TWiLight Menu++: grainy red stripes on black, dark frosted panels with the stripes
+  blurred behind them, the Inter typeface, icons, and a highlighted row.
   The main menu, the reset and quit questions, Options and the screenshot bank are drawn this way; the manual and the
   RAM viewer stay in the text menu, as does the whole menu in Hebrew and on the exception screen. The menu borrows VRAM
-  banks H and I and 96 KiB of game RAM, which the card engine keeps in `pagefile.sys` at 0x380000 while the menu is open.
+  banks H and I and 144 KiB of game RAM, which the card engine keeps in `pagefile.sys` at 0x380000 while the menu is open.
 - The DSi build is unchanged.
 - `retail/cardenginei/arm9_igm/graphics/make_graphics.py` writes the menu's font and icons; the font is
   [Inter](https://github.com/rsms/inter), under the SIL Open Font License 1.1 (`Inter-OFL.txt` beside it).

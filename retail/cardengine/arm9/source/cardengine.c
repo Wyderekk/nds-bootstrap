@@ -403,10 +403,10 @@ void reset(u32 param, u32 param2) {
 }
 
 // The in-game menu borrows RAM at INGAME_MENU_EXT_LOCATION_B4DS: all 256 KiB
-// while it takes a screenshot, or the first 96 KiB (IGM_SCRATCH_MENU) while it
+// while it takes a screenshot, or the first 144 KiB (IGM_SCRATCH_MENU) while it
 // draws itself as a picture. Each is kept in its own part of the page file.
 #define IGM_SCRATCH_MENU 1
-#define IGM_SCRATCH_MENU_SIZE 0x18000
+#define IGM_SCRATCH_MENU_SIZE 0x24000
 
 void prepareScreenshot(int which) {
 	if (which == IGM_SCRATCH_MENU) {
