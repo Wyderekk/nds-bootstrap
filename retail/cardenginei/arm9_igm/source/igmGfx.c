@@ -544,8 +544,10 @@ void gfxDrawSplash(const unsigned char *message, bool error, const unsigned char
 	background();
 	frost(14, 50, 242, 142, 14);
 	if (error) {
+		// An exclamation mark drawn on the circle's centre, as the font's sits off it
 		roundRect(119, 62, 137, 80, 9, C_RED);
-		textCenter(128, 76, (const unsigned char *)"!", -1, C_WHITE);
+		roundRect(127, 65, 129, 73, 1, C_WHITE);
+		roundRect(127, 75, 129, 77, 1, C_WHITE);
 	} else {
 		// One still frame of a spinner: eight dots fading behind the brightest
 		static const s8 dots[8][2] = {{0, -7}, {5, -5}, {7, 0}, {5, 5}, {0, 7}, {-5, 5}, {-7, 0}, {-5, -5}};
