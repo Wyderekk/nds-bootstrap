@@ -29,6 +29,8 @@ static const u8 blends[][2] = {
 };
 #define BLEND_STRIPE 0
 #define BLEND_TINT 1
+// (17,17,20) to (62,25,33) is six steps of red in RGB555; the tint dithers across all of each
+#define TINT_STEPS 6
 #define BLEND_COUNT (int)(sizeof(blends) / sizeof(blends[0]))
 
 #define GLYPH_NEXT 95
@@ -61,17 +63,21 @@ static void keepBase(int layout) {
 
 void gfxPalette(u16 *pal) {
 	for (int i = 0; i < 256; i++) {
-		int from = C_SURR, to = C_SURR, level = 0;
+		int from = C_SURR, to = C_SURR, level = 0, levels = 15;
 		if (i < C_COUNT) {
 			from = i;
 		} else if (i >= 16 && i < 16 + BLEND_COUNT * 16) {
 			from = blends[(i - 16) >> 4][0];
 			to = blends[(i - 16) >> 4][1];
 			level = i & 15;
+			if ((i - 16) >> 4 == BLEND_TINT) {
+				levels = TINT_STEPS;
+				level = level > TINT_STEPS ? TINT_STEPS : level;
+			}
 		}
 		u16 rgb = 0;
 		for (int k = 0; k < 3; k++) {
-			int v = colours[from][k] + (colours[to][k] - colours[from][k]) * level / 15;
+			int v = colours[from][k] + (colours[to][k] - colours[from][k]) * level / levels;
 			rgb |= ((v * 31 + 127) / 255) << (k * 5);
 		}
 		pal[i] = rgb;
@@ -148,7 +154,7 @@ static void roundRect(int x0, int y0, int x1, int y1, int r, int col) {
 // 0 to 255: how strongly the diagonal red stripes show at (x, y), softer when blurred.
 // They fade out above the bottom row of cells, which shares one plain tile.
 static int stripes(int x, int y, bool blurred) {
-	const int period = 560, core = blurred ? 30 : 55, soft = blurred ? 120 : 90;
+	const int period = 560, core = blurred ? 0 : 55, soft = blurred ? 250 : 90;
 	int u = (x * 5 - y * 7 + 2240) % period - period / 2;
 	if (u < 0) {
 		u = -u;
@@ -194,8 +200,8 @@ static void frost(int x0, int y0, int x1, int y1, int r) {
 		for (int x = x0 + 1; x < x1 - 1; x++) {
 			const int level = coverage(x, y, x0 + 1, y0 + 1, x1 - 1, y1 - 1, r - 1);
 			if (level >= 15) {
-				// 16 steps, dithered 4x4 between neighbours like the theme's pictures
-				const int steps = stripes(x, y, true) * 15;
+				// dithered 4x4 between neighbouring steps like the theme's pictures
+				const int steps = stripes(x, y, true) * TINT_STEPS;
 				const int tint = (steps >> 8) + (((steps >> 4) & 15) > bayer[y & 3][x & 3]);
 				gfxFb[y * GFX_W + x] = tint ? 16 + BLEND_TINT * 16 + tint : C_CARD;
 			} else {
