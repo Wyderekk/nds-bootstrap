@@ -27,7 +27,10 @@ jobs:
           git config --global safe.directory '*'
 
       - name: Build retail release
-        run: make -C retail release
+        shell: bash
+        run: |
+          set -o pipefail
+          make -C retail release 2>&1 | tee build.log
 
       - name: In-game menu size (B4DS limit 40 KiB)
         run: |
@@ -44,6 +47,21 @@ jobs:
           cp retail/bin/nds-bootstrap-release.nds out/
           $DEVKITARM/bin/arm-none-eabi-size -A retail/cardengine/arm9_igm/build/cardengine_arm9_igm.elf > out/igm-size.txt
           sha256sum out/nds-bootstrap-release.nds > out/SHA256SUMS
+
+      - name: Publish the build log on the ci-log branch
+        if: failure()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p log
+          tail -n 400 build.log > log/build.log || true
+          cd log
+          git init -q -b ci-log
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Build log of ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:ci-log
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
