@@ -32,6 +32,10 @@ static const u8 blends[][2] = {
 // (17,17,20) to (62,25,33) is six steps of red in RGB555; the tint dithers across all of each
 #define TINT_STEPS 6
 #define BLEND_COUNT (int)(sizeof(blends) / sizeof(blends[0]))
+// After the blends: the edge of a C_BAR fill a quarter, half and three quarters over each of the tint's steps 2 to 6
+#define EDGE_BASE (16 + BLEND_COUNT * 16)
+#define EDGE_FIRST_STEP 2
+#define EDGE_COUNT ((TINT_STEPS - EDGE_FIRST_STEP + 1) * 3)
 
 #define GLYPH_NEXT 95
 #define GLYPH_PREVIOUS 96
@@ -75,9 +79,15 @@ void gfxPalette(u16 *pal) {
 				level = level > TINT_STEPS ? TINT_STEPS : level;
 			}
 		}
+		const bool edge = i >= EDGE_BASE && i < EDGE_BASE + EDGE_COUNT;
+		const int step = EDGE_FIRST_STEP + (i - EDGE_BASE) / 3, quarters = 1 + (i - EDGE_BASE) % 3;
 		u16 rgb = 0;
 		for (int k = 0; k < 3; k++) {
 			int v = colours[from][k] + (colours[to][k] - colours[from][k]) * level / levels;
+			if (edge) {
+				const int tint = colours[C_CARD][k] + (colours[C_TINT][k] - colours[C_CARD][k]) * step / TINT_STEPS;
+				v = tint + (colours[C_BAR][k] - tint) * quarters / 4;
+			}
 			rgb |= ((v * 31 + 127) / 255) << (k * 5);
 		}
 		pal[i] = rgb;
@@ -87,6 +97,9 @@ void gfxPalette(u16 *pal) {
 static int pure(int index) {
 	if (index < 16) {
 		return index;
+	}
+	if (index >= EDGE_BASE) {
+		return C_BAR;
 	}
 	const int blend = (index - 16) >> 4;
 	if (blend == BLEND_STRIPE && (index & 15) >= 8) {
@@ -107,10 +120,14 @@ static void plot(int x, int y, int col, int level) {
 		*p = col;
 		return;
 	}
-	// A dark fill's edge blended with the panel colour would ring a strongly tinted pixel in dark, so dither there
-	if ((col == C_BAR || col == C_BORDER) && *p >= 16 + BLEND_TINT * 16 + 2 && *p < 16 + BLEND_TINT * 16 + 16) {
-		if (level > bayer[y & 3][x & 3]) {
+	// A fill's edge blended with the panel colour would ring a strongly tinted pixel in dark
+	const int step = *p - (16 + BLEND_TINT * 16);
+	if (col == C_BAR && step >= EDGE_FIRST_STEP && step <= TINT_STEPS) {
+		const int quarters = (level + 2) >> 2;
+		if (quarters >= 4) {
 			*p = col;
+		} else if (quarters > 0) {
+			*p = EDGE_BASE + (step - EDGE_FIRST_STEP) * 3 + quarters - 1;
 		}
 		return;
 	}

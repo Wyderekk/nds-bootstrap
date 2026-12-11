@@ -1089,6 +1089,18 @@ static void ramViewer(void) {
 	(*revertMpu)();
 }
 
+// The game's ARM7, and its sound with it, runs on as soon as it hears EXIT,
+// so the borrowed RAM is given back before that, the screen dark meanwhile.
+static void leaveBitmap(void) {
+	#ifdef B4DS
+	if (bitmapMenu) {
+		SetBrightness(1, -16);
+		gfxEnd();
+		bitmapMenu = false;
+	}
+	#endif
+}
+
 u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	// If we were given exception registers, then we're handling an exception
 	bool exception = (exceptionRegisters != 0);
@@ -1158,6 +1170,8 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	// Hebrew is drawn right to left, which only the text menu knows how to do
 	bitmapMenu = !exception && !igmText.rtl;
 	if (bitmapMenu) {
+		// Dark until the menu is drawn: saving the borrowed RAM takes a moment
+		SetBrightness(1, -16);
 		gfxBegin();
 	}
 	#endif
@@ -1195,6 +1209,7 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	if (bitmapMenu) {
 		bitmapLayout();
 		drawMenuBitmap(menuItems, menuItemCount, 0);
+		SetBrightness(1, 0);
 	} else
 	#endif
 	{
@@ -1252,6 +1267,7 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 						while (REG_VCOUNT == 191) mySwiDelay(100);
 					} while(KEYS & KEY_A);
 					// sharedAddr[1] = 0;
+					leaveBitmap();
 					sharedAddr[4] = 0x54495845; // EXIT
 					while (sharedAddr[4] != 0) swiDelay(100);
 					break;
@@ -1285,6 +1301,7 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 					// sharedAddr[1] = 0;
 					res = 0x444D4152; // RAMD
 					sharedAddr[3] = res;
+					leaveBitmap();
 					sharedAddr[4] = 0x54495845; // EXIT
 					while (sharedAddr[4] != 0) swiDelay(100);
 					#endif
@@ -1311,6 +1328,7 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 				while (REG_VCOUNT == 191) mySwiDelay(100);
 			} while(KEYS & KEY_B);
 			// sharedAddr[1] = 0;
+			leaveBitmap();
 			sharedAddr[4] = 0x54495845; // EXIT
 			while (sharedAddr[4] != 0) swiDelay(100);
 		} /* else if (KEYS & KEY_R && !exception) {
@@ -1324,14 +1342,10 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 		} */
 	}
 
+	leaveBitmap();
 	tonccpy(BG_MAP_RAM_SUB(15), bgMapBak, sizeof(bgMapBak));	// Restore BG_MAP_RAM
 	tonccpy(BG_PALETTE_SUB, palBak, sizeof(palBak));	// Restore the palette
 	tonccpy(BG_GFX_SUB, bgBak, sizeof(igmText.font) * 4);	// Restore the original graphics
-	#ifdef B4DS
-	if (bitmapMenu) {
-		gfxEnd();
-	}
-	#endif
 
 	*(vu16*)0x0400106C = masterBright;
 
