@@ -1,0 +1,62 @@
+name: Build nds-bootstrap-release.nds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:20241104
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sed -i "/bullseye-security/d" /etc/apt/sources.list
+          apt-get update
+          apt-get install -y gcc
+          gcc lzss.c -o /usr/local/bin/lzss
+          git config --global safe.directory '*'
+
+      - name: Build retail release
+        run: make -C retail release
+
+      - name: In-game menu size (B4DS limit 40 KiB)
+        run: |
+          for e in retail/cardengine/arm9_igm/build/*.elf retail/cardengine/arm9_igm_extmem/build/*.elf retail/cardenginei/arm9_igm/build/*.elf; do
+            echo "== $e"
+            $DEVKITARM/bin/arm-none-eabi-size -A "$e" | grep -E "^\.|Total"
+          done
+          echo "== largest B4DS symbols"
+          $DEVKITARM/bin/arm-none-eabi-nm --size-sort -S retail/cardengine/arm9_igm/build/cardengine_arm9_igm.elf | tail -25
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          cp retail/bin/nds-bootstrap-release.nds out/
+          $DEVKITARM/bin/arm-none-eabi-size -A retail/cardengine/arm9_igm/build/cardengine_arm9_igm.elf > out/igm-size.txt
+          sha256sum out/nds-bootstrap-release.nds > out/SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nds-bootstrap
+          path: out/
+
+      - name: Publish to the dist branch
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "nds-bootstrap-release.nds built from ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:dist
