@@ -402,11 +402,25 @@ void reset(u32 param, u32 param2) {
 	ndsCodeStart(ndsHeader->arm9executeAddress);
 }
 
-void prepareScreenshot(void) {
+// The in-game menu borrows RAM at INGAME_MENU_EXT_LOCATION_B4DS: all 256 KiB
+// while it takes a screenshot, or the first 96 KiB (IGM_SCRATCH_MENU) while it
+// draws itself as a picture. Each is kept in its own part of the page file.
+#define IGM_SCRATCH_MENU 1
+#define IGM_SCRATCH_MENU_SIZE 0x18000
+
+void prepareScreenshot(int which) {
+	if (which == IGM_SCRATCH_MENU) {
+		fileWrite((char*)INGAME_MENU_EXT_LOCATION_B4DS, &pageFile, 0x380000, IGM_SCRATCH_MENU_SIZE);
+		return;
+	}
 	fileWrite((char*)INGAME_MENU_EXT_LOCATION_B4DS, &pageFile, 0x340000, 0x40000);
 }
 
-void saveScreenshot(void) {
+void saveScreenshot(int which) {
+	if (which == IGM_SCRATCH_MENU) {
+		fileRead((char*)INGAME_MENU_EXT_LOCATION_B4DS, &pageFile, 0x380000, IGM_SCRATCH_MENU_SIZE);
+		return;
+	}
 	if (igmText->currentScreenshot >= 50) return;
 
 	fileWrite((char*)INGAME_MENU_EXT_LOCATION_B4DS, &screenshotFile, 0x200 + (igmText->currentScreenshot * 0x18400), 0x18046);

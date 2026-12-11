@@ -45,6 +45,26 @@ cardengineArm9* volatile ce9 = NULL;
 
 static u16* vramBak = (u16*)INGAME_MENU_EXT_LOCATION_B4DS+(0x18200/sizeof(u16));
 static u16* bmpBuffer = (u16*)INGAME_MENU_EXT_LOCATION_B4DS;
+
+// The menu drawn as a picture borrows VRAM H and I, mapped one after the other
+// as 48 KiB of 8-bit tiles at 0x06200000, and the first 96 KiB of the menu's
+// RAM area, which the card engine saves to the page file first: the frame
+// being drawn, then the game's H and I.
+#include "igmGfx.h"
+#define GFX_FRAME ((u8*)INGAME_MENU_EXT_LOCATION_B4DS)
+#define GFX_VRAM_BAK ((u8*)INGAME_MENU_EXT_LOCATION_B4DS + 0xC000)
+#define GFX_VRAM ((u8*)0x06200000)
+#define GFX_VRAM_SIZE 0xC000
+#define GFX_MAP_BASE 23	// 0xB800, over the tiles of the bottom row of cells
+#define GFX_TILE_CELLS 0x2E0	// every cell above that row has a tile of its own
+#define GFX_PLAIN_TILE 760	// the bottom row is the plain backdrop colour
+
+// Card engine calls that save and restore the RAM the menu borrows
+#define SCRATCH_SCREENSHOT 0
+#define SCRATCH_MENU 1
+
+static bool bitmapMenu = false;
+static u8 vramICr;
 #endif
 
 // Header for a 256x192 16 bit (RGBA 565) BMP
@@ -166,11 +186,15 @@ void printHex(int x, int y, u32 val, u8 bytes, FontPalette palette, bool main) {
 	}
 }
 
-static void printTime(void) {
+static void waitForTime(void) {
 	while (!(sharedAddr[7] & 0x10000000)) { // Wait for time to be received
 		while (REG_VCOUNT != 191) mySwiDelay(100);
 		while (REG_VCOUNT == 191) mySwiDelay(100);
 	}
+}
+
+static void printTime(void) {
+	waitForTime();
 	#ifndef B4DS
 	#define timeYpos 3
 	#else
@@ -238,16 +262,145 @@ void clearScreen(bool main) {
 	toncset16(main ? BG_MAP_RAM(15) : BG_MAP_RAM_SUB(15), 0, 0x300);
 }
 
-bool boolQuestion(const unsigned char *str) {
-	clearScreen(false);
+// The palette and the 1 bit font, as 4 bit tiles, of the menu drawn in text
+static void loadTextGraphics(bool exception) {
+	toncset16(BG_PALETTE_SUB, igmPal[exception ? 7 : 6], 256);
+	for(int i = 0; i < 6; i++) {
+		BG_PALETTE_SUB[i * 0x10 + 1] = igmPal[i];
+	}
 
-	const int y = printMsg(0, str, FONT_WHITE, false) + 1;
-	if (igmText.rtl) {
-		printRight(0x20 - 1, y, igmText.aYes, FONT_WHITE, false);
-		printRight(0x20 - 1, y + 1, igmText.bNo, FONT_WHITE, false);
-	} else {
-		print(0, y, igmText.aYes, FONT_WHITE, false);
-		print(0, y + 1, igmText.bNo, FONT_WHITE, false);
+	for(int i = 0; i < sizeof(igmText.font); i++) {	// Load font from 1bpp to 4bpp
+		u8 val = igmText.font[i];
+		BG_GFX_SUB[i * 2]     = (val & 1) | ((val & 2) << 3) | ((val & 4) << 6) | ((val & 8) << 9);
+		val >>= 4;
+		BG_GFX_SUB[i * 2 + 1] = (val & 1) | ((val & 2) << 3) | ((val & 4) << 6) | ((val & 8) << 9);
+	}
+}
+
+#ifdef B4DS
+static void scratch(u32 fn, int which) {
+	codeJumpWord = fn;
+	(*codeJump1)(which);
+}
+
+// Saves what the picture borrows: the RAM through the card engine, then VRAM H and I.
+static void gfxBegin(void) {
+	scratch(ce9->prepareScreenshot, SCRATCH_MENU);
+	vramICr = VRAM_I_CR;
+	VRAM_I_CR = VRAM_ENABLE | VRAM_I_SUB_BG_0x06208000;
+	tonccpy(GFX_VRAM_BAK, GFX_VRAM, GFX_VRAM_SIZE);
+	gfxFb = GFX_FRAME;
+	gfxFont1bpp = igmText.font;
+}
+
+static void gfxEnd(void) {
+	tonccpy(GFX_VRAM, GFX_VRAM_BAK, GFX_VRAM_SIZE);
+	VRAM_I_CR = vramICr;
+	scratch(ce9->saveScreenshot, SCRATCH_MENU);
+}
+
+// Hides the screen until present() shows the next frame.
+static void bitmapLayout(void) {
+	REG_DISPCNT_SUB = MODE_0_2D;
+	REG_BG3CNT_SUB = (u16)(BG_MAP_BASE(GFX_MAP_BASE) | BG_TILE_BASE(0) | BG_COLOR_256 | BgSize_T_256x256);
+	gfxPalette(BG_PALETTE_SUB);
+	u16 *map = (u16*)(GFX_VRAM + GFX_MAP_BASE * 0x800);
+	for (int i = 0; i < 0x300; i++) {
+		map[i] = i < GFX_TILE_CELLS ? i : GFX_PLAIN_TILE;
+	}
+	toncset16(GFX_VRAM + GFX_PLAIN_TILE * 64, 0, 32);
+}
+
+static void textLayout(void) {
+	REG_DISPCNT_SUB = MODE_0_2D;
+	REG_BG3CNT_SUB = (u16)(BG_MAP_BASE(15) | BG_TILE_BASE(0) | BgSize_T_256x256);
+	loadTextGraphics(false);
+	clearScreen(false);
+	REG_DISPCNT_SUB = MODE_0_2D | DISPLAY_BG3_ACTIVE;
+}
+
+// Copies the frame into the tiles at the start of vertical blank, before the screen draws again.
+static void present(void) {
+	while (REG_VCOUNT != 191) mySwiDelay(100);
+	while (REG_VCOUNT == 191) mySwiDelay(100);
+	u32 *dst = (u32*)GFX_VRAM;
+	for (int cell = 0; cell < GFX_TILE_CELLS; cell++) {
+		const u32 *src = (const u32*)(GFX_FRAME + (cell >> 5) * 8 * GFX_W + (cell & 31) * 8);
+		for (int y = 0; y < 8; y++) {
+			*dst++ = src[0];
+			*dst++ = src[1];
+			src += GFX_W / 4;
+		}
+	}
+	REG_DISPCNT_SUB = MODE_0_2D | DISPLAY_BG3_ACTIVE;
+}
+
+static const unsigned char *gameTitle(unsigned char *out) {
+	const char *title = ((const tNDSHeader*)NDS_HEADER)->gameTitle;
+	int len = 0;
+	for (; len < 12 && title[len]; len++) {
+		if (title[len] < 0x20 || title[len] > 0x7E) {
+			return igmText.ndsBootstrap;
+		}
+		out[len] = title[len];
+	}
+	while (len > 0 && out[len - 1] == ' ') {
+		len--;
+	}
+	out[len] = 0;
+	return len > 0 ? out : igmText.ndsBootstrap;
+}
+
+static void drawMenuBitmap(const MenuItem *menuItems, int menuItemCount, int cursorPosition) {
+	GfxMenuRow rows[8];
+	for (int i = 0; i < menuItemCount; i++) {
+		rows[i].label = igmText.menu[menuItems[i]];
+		rows[i].icon = menuItems[i];
+	}
+
+	waitForTime();
+	const u8 hours = (u8)sharedAddr[7];
+	const u8 minutes = (u8)sharedAddr[8];
+	const unsigned char time[6] = {'0' + hours / 10, '0' + hours % 10, ':', '0' + minutes / 10, '0' + minutes % 10, 0};
+
+	unsigned char subtitle[sizeof(igmText.ndsBootstrap) + sizeof(igmText.version) + 1];
+	unsigned char *end = subtitle;
+	for (const unsigned char *s = igmText.ndsBootstrap; *s; s++) *end++ = *s;
+	*end++ = ' ';
+	for (const unsigned char *s = igmText.version; *s; s++) *end++ = *s;
+	*end = 0;
+
+	unsigned char title[13];
+	gfxDrawMenu(gameTitle(title), subtitle, time, rows, menuItemCount, cursorPosition);
+	present();
+}
+
+// Shows a screen that only knows how to draw in text, then goes back to the picture.
+static void inTextLayout(void (*screen)(void)) {
+	if (bitmapMenu) textLayout();
+	screen();
+	if (bitmapMenu) bitmapLayout();
+}
+#endif
+
+bool boolQuestion(const unsigned char *str) {
+	#ifdef B4DS
+	if (bitmapMenu) {
+		gfxDrawQuestion(str, igmText.aYes, igmText.bNo);
+		present();
+	} else
+	#endif
+	{
+		clearScreen(false);
+
+		const int y = printMsg(0, str, FONT_WHITE, false) + 1;
+		if (igmText.rtl) {
+			printRight(0x20 - 1, y, igmText.aYes, FONT_WHITE, false);
+			printRight(0x20 - 1, y + 1, igmText.bNo, FONT_WHITE, false);
+		} else {
+			print(0, y, igmText.aYes, FONT_WHITE, false);
+			print(0, y + 1, igmText.bNo, FONT_WHITE, false);
+		}
 	}
 
 	do {
@@ -306,25 +459,32 @@ static void screenshot(void) {
 		VRAM_x_CR(cursorPosition) = VRAM_ENABLE; // LCD
 		vramBank = cursorPosition;
 
-		clearScreen(false);
+		#ifdef B4DS
+		if (bitmapMenu) {
+			gfxDrawBanks(igmText.selectBank, vramBank, igmText.count, igmText.currentScreenshot, 50);
+			present();
+		} else
+		#endif
+		{
+			clearScreen(false);
 
-		toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 9 + 5, '-', 20);
-		printCenter(15, 10, igmText.selectBank, FONT_WHITE, false);
-		printChar(15, 12, 'A' + vramBank, FONT_LIGHT_BLUE, false);
-		toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 13 + 5, '-', 20);
+			toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 9 + 5, '-', 20);
+			printCenter(15, 10, igmText.selectBank, FONT_WHITE, false);
+			printChar(15, 12, 'A' + vramBank, FONT_LIGHT_BLUE, false);
+			toncset16(BG_MAP_RAM_SUB(15) + 0x20 * 13 + 5, '-', 20);
 
-		FontPalette color = igmText.currentScreenshot == 50 ? FONT_RED : FONT_LIME;
-		if(igmText.rtl) {
-			printDec(6, 14, igmText.currentScreenshot, 2, color, false);
-			printChar(8, 14, '/', color, false);
-			printDec(9, 14, 50, 2, color, false);
-			printRight(23, 14, igmText.count, 0, false);
-		} else {
-			print(6, 14, igmText.count, 0, false);
-			printDec(19, 14, igmText.currentScreenshot, 2, color, false);
-			printChar(21, 14, '/', color, false);
-			printDec(22, 14, 50, 2, color, false);
-
+			FontPalette color = igmText.currentScreenshot == 50 ? FONT_RED : FONT_LIME;
+			if(igmText.rtl) {
+				printDec(6, 14, igmText.currentScreenshot, 2, color, false);
+				printChar(8, 14, '/', color, false);
+				printDec(9, 14, 50, 2, color, false);
+				printRight(23, 14, igmText.count, 0, false);
+			} else {
+				print(6, 14, igmText.count, 0, false);
+				printDec(19, 14, igmText.currentScreenshot, 2, color, false);
+				printChar(21, 14, '/', color, false);
+				printDec(22, 14, 50, 2, color, false);
+			}
 		}
 
 		waitKeys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_A | KEY_B);
@@ -344,8 +504,7 @@ static void screenshot(void) {
 	}
 
 	#ifdef B4DS
-	codeJumpWord = ce9->prepareScreenshot;
-	(*codeJump)();
+	scratch(ce9->prepareScreenshot, SCRATCH_SCREENSHOT);
 	#else
 	sharedAddr[4] = 0x50505353;
 	while (sharedAddr[4] == 0x50505353) {
@@ -380,8 +539,7 @@ static void screenshot(void) {
 	VRAM_x_CR(vramBank) = vramCr;
 
 	#ifdef B4DS
-	codeJumpWord = ce9->saveScreenshot;
-	(*codeJump)();
+	scratch(ce9->saveScreenshot, SCRATCH_SCREENSHOT);
 	#else
 	sharedAddr[4] = 0x544F4853;
 	while (sharedAddr[4] == 0x544F4853) {
@@ -506,7 +664,13 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 
 	u8 cursorPosition = 0;
 	while(1) {
-		clearScreen(false);
+		#ifdef B4DS
+		const unsigned char *labels[8];
+		const unsigned char *values[8];
+		unsigned char percents[8][5];
+		if (!bitmapMenu)
+		#endif
+			clearScreen(false);
 
 		// Print options
 		for(int i = 0; i < optionsItemCount; i++) {
@@ -539,6 +703,21 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 			}
 
 			int digits = optionPercent == 100 ? 3 : (optionPercent >= 10 ? 2 : 1);
+			#ifdef B4DS
+			if (bitmapMenu) {
+				labels[i] = igmText.optionsLabels[optionsItems[i]];
+				if (!isString) {
+					unsigned char *percent = percents[i];
+					for (int d = digits - 1, v = optionPercent; d >= 0; d--, v /= 10) {
+						percent[d] = '0' + v % 10;
+					}
+					percent[digits] = '%';
+					percent[digits + 1] = 0;
+					optionValue = percent;
+				}
+				values[i] = optionValue;
+			} else
+			#endif
 			if(igmText.rtl) {
 				printRight(0x1D, i, igmText.optionsLabels[optionsItems[i]], FONT_WHITE, false);
 				if(isString) {
@@ -557,8 +736,17 @@ static void optionsMenu(s32 *mainScreen, u32 consoleModel) {
 				}
 			}
 		}
-		drawCursor(cursorPosition);
-		printMsg(17, igmText.optionsDescriptions[cursorPosition], FONT_WHITE, false);
+		#ifdef B4DS
+		if (bitmapMenu) {
+			gfxDrawOptions(igmText.menu[MENU_OPTIONS], labels, values, optionsItemCount, cursorPosition,
+					igmText.optionsDescriptions[cursorPosition]);
+			present();
+		} else
+		#endif
+		{
+			drawCursor(cursorPosition);
+			printMsg(17, igmText.optionsDescriptions[cursorPosition], FONT_WHITE, false);
+		}
 
 		waitKeys(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_B | KEY_SELECT);
 
@@ -898,22 +1086,20 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	REG_BLDALPHA_SUB = 0; // Register is write only, can't back up
 	REG_BLDY_SUB = 0; // Register is write only, can't back up
 
+	#ifdef B4DS
+	// Hebrew is drawn right to left, which only the text menu knows how to do
+	bitmapMenu = !exception && !igmText.rtl;
+	if (bitmapMenu) {
+		gfxBegin();
+	}
+	#endif
+
 	tonccpy(bgMapBak, BG_MAP_RAM_SUB(15), sizeof(bgMapBak));	// Backup BG_MAP_RAM
 	clearScreen(false);
 
 	tonccpy(palBak, BG_PALETTE_SUB, sizeof(palBak));	// Backup the palette
-	toncset16(BG_PALETTE_SUB, igmPal[exception ? 7 : 6], 256);
-	for(int i = 0; i < 6; i++) {
-		BG_PALETTE_SUB[i * 0x10 + 1] = igmPal[i];
-	}
-
 	tonccpy(bgBak, BG_GFX_SUB, sizeof(igmText.font) * 4);	// Backup the original graphics
-	for(int i = 0; i < sizeof(igmText.font); i++) {	// Load font from 1bpp to 4bpp
-		u8 val = igmText.font[i];
-		BG_GFX_SUB[i * 2]     = (val & 1) | ((val & 2) << 3) | ((val & 4) << 6) | ((val & 8) << 9);
-		val >>= 4;
-		BG_GFX_SUB[i * 2 + 1] = (val & 1) | ((val & 2) << 3) | ((val & 4) << 6) | ((val & 8) << 9);
-	}
+	loadTextGraphics(exception);
 
 	// Let ARM7 know the menu loaded
 	sharedAddr[5] = 0x59444552; // 'REDY'
@@ -937,10 +1123,21 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	}
 
 	// Wait for keys to be released
-	drawMainMenu(menuItems, menuItemCount);
-	drawCursor(0);
+	#ifdef B4DS
+	if (bitmapMenu) {
+		bitmapLayout();
+		drawMenuBitmap(menuItems, menuItemCount, 0);
+	} else
+	#endif
+	{
+		drawMainMenu(menuItems, menuItemCount);
+		drawCursor(0);
+	}
 	do {
-		printTime();
+		#ifdef B4DS
+		if (!bitmapMenu)
+		#endif
+			printTime();
 		#ifndef B4DS
 		printBattery();
 		#endif
@@ -950,12 +1147,19 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 
 	u8 cursorPosition = 0;
 	while (sharedAddr[4] == 0x554E454D) {
-		drawMainMenu(menuItems, menuItemCount);
-		drawCursor(cursorPosition);
-		printTime();
-#ifndef B4DS
-		printBattery();
-#endif
+		#ifdef B4DS
+		if (bitmapMenu) {
+			drawMenuBitmap(menuItems, menuItemCount, cursorPosition);
+		} else
+		#endif
+		{
+			drawMainMenu(menuItems, menuItemCount);
+			drawCursor(cursorPosition);
+			printTime();
+			#ifndef B4DS
+			printBattery();
+			#endif
+		}
 
 		if(exception)
 			waitKeys(KEY_UP | KEY_DOWN | KEY_A);
@@ -996,7 +1200,11 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 					screenshot();
 					break;
 				case MENU_MANUAL:
+					#ifdef B4DS
+					inTextLayout(manual);
+					#else
 					manual();
+					#endif
 					break;
 				case MENU_RAM_DUMP:
 					#ifndef B4DS
@@ -1017,7 +1225,11 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 					optionsMenu(mainScreen, consoleModel);
 					break;
 				case MENU_RAM_VIEWER:
+					#ifdef B4DS
+					inTextLayout(ramViewer);
+					#else
 					ramViewer();
+					#endif
 					break;
 				case MENU_QUIT:
 					if (boolQuestion(igmText.quitGameMessage)) {
@@ -1051,6 +1263,11 @@ u32 inGameMenu(s32 *mainScreen, u32 consoleModel, s32 *exceptionRegisters) {
 	tonccpy(BG_MAP_RAM_SUB(15), bgMapBak, sizeof(bgMapBak));	// Restore BG_MAP_RAM
 	tonccpy(BG_PALETTE_SUB, palBak, sizeof(palBak));	// Restore the palette
 	tonccpy(BG_GFX_SUB, bgBak, sizeof(igmText.font) * 4);	// Restore the original graphics
+	#ifdef B4DS
+	if (bitmapMenu) {
+		gfxEnd();
+	}
+	#endif
 
 	*(vu16*)0x0400106C = masterBright;
 

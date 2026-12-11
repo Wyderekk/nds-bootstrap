@@ -1,0 +1,311 @@
+#ifdef B4DS
+#include "igmGfx.h"
+
+#ifdef IGM_HOST
+#include <string.h>
+#define fillFrame() memset(gfxFb, C_SURR, GFX_W * GFX_H)
+#else
+#include "tonccpy.h"
+#define fillFrame() toncset(gfxFb, C_SURR, GFX_W * GFX_H)
+#endif
+
+// Every pixel is one of a few colours or a blend of two of them: palette
+// entries 16 and up hold, for each pair in blends, 16 steps from one to the other.
+enum { C_SURR, C_CARD, C_BORDER, C_BAR, C_WHITE, C_TEXT, C_GRAY, C_RED, C_DIM, C_COUNT };
+
+static const u8 colours[C_COUNT][3] = {
+	{7, 8, 10}, {18, 18, 22}, {46, 46, 52}, {56, 56, 66}, {244, 244, 248},
+	{208, 208, 214}, {150, 150, 158}, {255, 99, 99}, {100, 100, 108},
+};
+
+static const u8 blends[][2] = {
+	{C_SURR, C_BORDER}, {C_CARD, C_BORDER}, {C_CARD, C_BAR}, {C_CARD, C_WHITE}, {C_CARD, C_TEXT},
+	{C_CARD, C_GRAY}, {C_CARD, C_RED}, {C_CARD, C_DIM}, {C_BAR, C_WHITE}, {C_BAR, C_GRAY},
+	{C_BAR, C_RED}, {C_BAR, C_DIM},
+};
+#define BLEND_COUNT (int)(sizeof(blends) / sizeof(blends[0]))
+
+#define GLYPH_NEXT 95
+#define GLYPH_PREVIOUS 96
+
+u8 *gfxFb;
+const u8 *gfxFont1bpp;
+
+void gfxPalette(u16 *pal) {
+	for (int i = 0; i < 256; i++) {
+		int from = C_SURR, to = C_SURR, level = 0;
+		if (i < C_COUNT) {
+			from = i;
+		} else if (i >= 16 && i < 16 + BLEND_COUNT * 16) {
+			from = blends[(i - 16) >> 4][0];
+			to = blends[(i - 16) >> 4][1];
+			level = i & 15;
+		}
+		u16 rgb = 0;
+		for (int k = 0; k < 3; k++) {
+			int v = colours[from][k] + (colours[to][k] - colours[from][k]) * level / 15;
+			rgb |= ((v * 31 + 127) / 255) << (k * 5);
+		}
+		pal[i] = rgb;
+	}
+}
+
+static int pure(int index) {
+	if (index < 16) {
+		return index;
+	}
+	return blends[(index - 16) >> 4][(index & 15) < 8 ? 0 : 1];
+}
+
+// Covers the pixel by level sixteenths of col.
+static void plot(int x, int y, int col, int level) {
+	if (level <= 0 || (unsigned)x >= GFX_W || (unsigned)y >= GFX_H) {
+		return;
+	}
+	u8 *p = gfxFb + y * GFX_W + x;
+	if (level >= 15) {
+		*p = col;
+		return;
+	}
+	const int base = pure(*p);
+	if (base == col) {
+		return;
+	}
+	for (int m = 0; m < BLEND_COUNT; m++) {
+		if (blends[m][0] == base && blends[m][1] == col) {
+			*p = 16 + m * 16 + level;
+			return;
+		}
+		if (blends[m][1] == base && blends[m][0] == col) {
+			*p = 16 + m * 16 + 15 - level;
+			return;
+		}
+	}
+	if (level >= 8) {
+		*p = col;
+	}
+}
+
+// Fills [x0, x1) x [y0, y1) with corners of radius r, sampled 4x4 per pixel.
+static void roundRect(int x0, int y0, int x1, int y1, int r, int col) {
+	for (int y = y0; y < y1; y++) {
+		const int cy = y < y0 + r ? y0 + r : (y >= y1 - r ? y1 - r : -1);
+		for (int x = x0; x < x1; x++) {
+			const int cx = x < x0 + r ? x0 + r : (x >= x1 - r ? x1 - r : -1);
+			int level = 15;
+			if (cx >= 0 && cy >= 0) {
+				int n = 0;
+				for (int sy = 0; sy < 4; sy++) {
+					const int dy = (y - cy) * 8 + sy * 2 + 1;
+					for (int sx = 0; sx < 4; sx++) {
+						const int dx = (x - cx) * 8 + sx * 2 + 1;
+						n += dx * dx + dy * dy <= r * r * 64;
+					}
+				}
+				level = (n * 15 + 8) / 16;
+			}
+			plot(x, y, col, level);
+		}
+	}
+}
+
+static int glyphIndex(unsigned char c) {
+	return (c >= 0x20 && c < 0x7F) ? c - 0x20 : -1;
+}
+
+static int glyphAdvance(int glyph) {
+	return glyph < 0 ? 8 : igmGlyphs[glyph].advance;
+}
+
+static int textWidth(const unsigned char *s, int len) {
+	int width = 0;
+	for (; len-- && *s; s++) {
+		width += glyphAdvance(glyphIndex(*s));
+	}
+	return width;
+}
+
+static void glyph(int x, int baseline, int index, int col) {
+	const IgmGlyph *g = &igmGlyphs[index];
+	const u8 *bits = igmGlyphBits + g->offset;
+	int i = 0;
+	for (int y = 0; y < g->h; y++) {
+		for (int gx = 0; gx < g->w; gx++, i++) {
+			plot(x + g->left + gx, baseline - g->top + y, col, (bits[i >> 1] >> ((i & 1) * 4)) & 15);
+		}
+	}
+}
+
+// Draws len characters of s (all of it when len is negative) and returns the x after them.
+static int text(int x, int baseline, const unsigned char *s, int len, int col) {
+	for (; len-- && *s; s++) {
+		const int index = glyphIndex(*s);
+		if (index >= 0) {
+			glyph(x, baseline, index, col);
+		} else if (gfxFont1bpp && *s >= 0x80) {
+			const u8 *rows = gfxFont1bpp + *s * 8;
+			for (int y = 0; y < 8; y++) {
+				for (int gx = 0; gx < 8; gx++) {
+					plot(x + gx, baseline - 7 + y, col, ((rows[y] >> gx) & 1) * 15);
+				}
+			}
+		}
+		x += glyphAdvance(index);
+	}
+	return x;
+}
+
+static void textRight(int right, int baseline, const unsigned char *s, int len, int col) {
+	text(right - textWidth(s, len), baseline, s, len, col);
+}
+
+static void textCenter(int center, int baseline, const unsigned char *s, int len, int col) {
+	text(center - textWidth(s, len) / 2, baseline, s, len, col);
+}
+
+// Breaks s at spaces into lines no wider than width and returns the baseline after the last one.
+static int wrap(int x, int baseline, int width, const unsigned char *s, int col, bool center, int lineHeight) {
+	while (*s) {
+		while (*s == ' ') {
+			s++;
+		}
+		int len = 0, fit = 0, used = 0;
+		while (s[len]) {
+			used += glyphAdvance(glyphIndex(s[len]));
+			if (used > width) {
+				break;
+			}
+			len++;
+			if (s[len] == ' ' || !s[len]) {
+				fit = len;
+			}
+		}
+		if (!fit) {
+			fit = len ? len : 1;
+		}
+		if (center) {
+			textCenter(x + width / 2, baseline, s, fit, col);
+		} else {
+			text(x, baseline, s, fit, col);
+		}
+		s += fit;
+		baseline += lineHeight;
+	}
+	return baseline;
+}
+
+static void icon(int x, int y, int index, int col) {
+	const u8 *bits = igmIcons[index];
+	for (int i = 0; i < 144; i++) {
+		plot(x + i % 12, y + i / 12, col, (bits[i >> 1] >> ((i & 1) * 4)) & 15);
+	}
+}
+
+// Length of a label without the "..." that marks it as opening a screen of its own.
+static int labelLength(const unsigned char *s, bool *more) {
+	int len = 0;
+	while (s[len]) {
+		len++;
+	}
+	*more = len >= 3 && s[len - 1] == '.' && s[len - 2] == '.' && s[len - 3] == '.';
+	return *more ? len - 3 : len;
+}
+
+#define CARD_X0 6
+#define CARD_Y0 6
+#define CARD_X1 250
+#define CARD_Y1 184
+#define LEFT 18
+#define RIGHT 238
+#define ROW_H 16
+
+static void card(const unsigned char *title, const unsigned char *right) {
+	fillFrame();
+	roundRect(CARD_X0, CARD_Y0, CARD_X1, CARD_Y1, 10, C_BORDER);
+	roundRect(CARD_X0 + 1, CARD_Y0 + 1, CARD_X1 - 1, CARD_Y1 - 1, 9, C_CARD);
+	bool more;
+	text(LEFT, 24, title, labelLength(title, &more), C_WHITE);
+	if (right) {
+		textRight(RIGHT, 24, right, -1, C_GRAY);
+	}
+}
+
+static void row(int y, bool selected) {
+	if (selected) {
+		roundRect(LEFT - 7, y, RIGHT + 7, y + ROW_H - 1, 5, C_BAR);
+	}
+}
+
+void gfxDrawMenu(const unsigned char *title, const unsigned char *subtitle, const unsigned char *time,
+		const GfxMenuRow *rows, int count, int cursor) {
+	card(title, time);
+	text(LEFT, 38, subtitle, -1, C_GRAY);
+	for (int i = 0; i < count; i++) {
+		const int y = 48 + i * ROW_H;
+		const bool selected = i == cursor;
+		row(y, selected);
+		icon(LEFT + 1, y + 2, rows[i].icon, selected ? C_RED : C_GRAY);
+		bool more;
+		text(LEFT + 20, y + 12, rows[i].label, labelLength(rows[i].label, &more), selected ? C_WHITE : C_TEXT);
+		if (more) {
+			glyph(RIGHT - igmGlyphs[GLYPH_NEXT].advance, y + 12, GLYPH_NEXT, selected ? C_GRAY : C_DIM);
+		}
+	}
+}
+
+void gfxDrawOptions(const unsigned char *title, const unsigned char *const *labels, const unsigned char *const *values,
+		int count, int cursor, const unsigned char *description) {
+	card(title, NULL);
+	for (int i = 0; i < count; i++) {
+		const int y = 36 + i * ROW_H;
+		const bool selected = i == cursor;
+		row(y, selected);
+		text(LEFT + 2, y + 12, labels[i], -1, selected ? C_WHITE : C_TEXT);
+		const int next = RIGHT - igmGlyphs[GLYPH_NEXT].advance;
+		glyph(next, y + 12, GLYPH_NEXT, selected ? C_RED : C_DIM);
+		const int valueRight = next - 4;
+		textRight(valueRight, y + 12, values[i], -1, selected ? C_WHITE : C_GRAY);
+		glyph(valueRight - textWidth(values[i], -1) - 4 - igmGlyphs[GLYPH_PREVIOUS].advance, y + 12, GLYPH_PREVIOUS,
+				selected ? C_RED : C_DIM);
+	}
+	wrap(LEFT, 36 + count * ROW_H + 18, RIGHT - LEFT, description, C_GRAY, false, 14);
+}
+
+static void button(int x0, int x1, int y, const unsigned char *label, int col) {
+	roundRect(x0, y, x1, y + 20, 10, C_BAR);
+	textCenter((x0 + x1) / 2, y + 14, label, -1, col);
+}
+
+void gfxDrawQuestion(const unsigned char *message, const unsigned char *yes, const unsigned char *no) {
+	card((const unsigned char *)"", NULL);
+	wrap(LEFT, 72, RIGHT - LEFT, message, C_WHITE, true, 15);
+	button(30, 124, 118, yes, C_WHITE);
+	button(132, 226, 118, no, C_GRAY);
+}
+
+static unsigned char *decimal(unsigned char *out, int value, int digits) {
+	for (int i = digits - 1; i >= 0; i--) {
+		out[i] = '0' + value % 10;
+		value /= 10;
+	}
+	return out + digits;
+}
+
+void gfxDrawBanks(const unsigned char *title, int bank, const unsigned char *countLabel, int count, int max) {
+	card(title, NULL);
+	for (int i = 0; i < 4; i++) {
+		const int x = 33 + i * 50;
+		if (i == bank) {
+			roundRect(x, 58, x + 40, 86, 8, C_BAR);
+		}
+		const unsigned char letter[2] = {'A' + i, 0};
+		textCenter(x + 20, 77, letter, -1, i == bank ? C_RED : C_GRAY);
+	}
+	unsigned char counter[8];
+	unsigned char *end = decimal(counter, count, 2);
+	*end++ = '/';
+	*decimal(end, max, 2) = 0;
+	text(40, 116, countLabel, -1, C_TEXT);
+	textRight(216, 116, counter, -1, count >= max ? C_RED : C_GRAY);
+}
+#endif
