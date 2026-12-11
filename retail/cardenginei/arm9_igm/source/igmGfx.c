@@ -1,4 +1,5 @@
 #ifdef B4DS
+#include <stddef.h>
 #include "igmGfx.h"
 
 #ifdef IGM_HOST
